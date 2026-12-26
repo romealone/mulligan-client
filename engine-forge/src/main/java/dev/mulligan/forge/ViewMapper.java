@@ -1,0 +1,259 @@
+package dev.mulligan.forge;
+
+import dev.mulligan.engineapi.PermanentGrouper;
+import dev.mulligan.engineapi.PermanentGrouper.PermanentState;
+import dev.mulligan.protocol.View;
+import forge.card.ColorSet;
+import forge.game.GameLogEntry;
+import forge.game.GameView;
+import forge.game.card.CardView;
+import forge.game.card.CardView.CardStateView;
+import forge.game.player.PlayerView;
+import forge.game.spellability.StackItemView;
+import forge.game.zone.ZoneType;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Turns Forge's view objects into protocol views for one viewer: hidden cards are left out,
+ * permanents are grouped, and text-rendering data is collected per card key.
+ */
+final class ViewMapper {
+    /** True while the running game is a shared-deck (Dandan) game. One game runs per process at a time. */
+    static volatile boolean sharedDeck;
+
+    private final Map<String, View.CardInfo> cards = new ConcurrentHashMap<>();
+    /** Permanent id to group id for the most recent mapping. Replaced wholesale each time. */
+    private volatile Map<Long, Long> idToGroup = Map.of();
+
+    View.CardInfo card(String key) { return key == null ? null : cards.get(key); }
+
+    Long groupOf(long permanentId) { return idToGroup.get(permanentId); }
+
+    /** The counters on a permanent by name ("Loyalty", "P1P1"...), so the table can show a planeswalker's loyalty. */
+    private static Map<String, Integer> counters(CardView cv) {
+        com.google.common.collect.Multiset<forge.game.card.CounterType> all = cv.getCounters();
+        if (all == null || all.isEmpty()) return Map.of();
+        Map<String, Integer> out = new java.util.TreeMap<>();
+        for (com.google.common.collect.Multiset.Entry<forge.game.card.CounterType> e : all.entrySet()) {
+            if (e.getElement() != null && e.getCount() > 0) out.put(String.valueOf(e.getElement().getName()), e.getCount());
+        }
+        return out;
+    }
+
+    static String clean(String s) { return s == null ? "" : s.replaceAll("\\s+", " ").trim(); }
+
+    /**
+     * Power and toughness as printed on the card (star over star for Lord of Extinction), not as they stand now.
+     * The table compares the live numbers with this to decide whether the card needs a number written on it,
+     * so a card whose printed value is a star always gets one.
+     */
+    static String printedStats(String name, String fallback) {
+        try {
+            forge.card.ICardFace face = forge.StaticData.instance().getCommonCards().getFaceByName(name);
+            if (face != null && face.getPower() != null && face.getToughness() != null)
+                return face.getPower() + "/" + face.getToughness();
+        } catch (RuntimeException e) {
+            // an unknown name: fall through to what the game shows now
+        }
+        return fallback;
+    }
+
+    /** Registers text data for a card and returns its key, or null for a hidden card. */
+    String key(CardView cv) {
+        if (cv == null) return null;
+        CardStateView st = cv.getCurrentState();
+        if (st == null || st.getName() == null || st.getName().isEmpty() || cv.isFaceDown()) return null;
+        String stats = st.isCreature() ? st.getPower() + "/" + st.getToughness()
+                : st.isPlaneswalker() && st.getLoyalty() != null ? st.getLoyalty() : "";
+        String key = cv.isToken() ? "token:" + st.getName() + ":" + stats : st.getName();
+        if (!cv.isToken() && st.isCreature() && !cards.containsKey(key)) stats = printedStats(st.getName(), stats);
+        if (!cards.containsKey(key)) {
+            StringBuilder colors = new StringBuilder();
+            ColorSet cs = st.getColors();
+            if (cs != null) {
+                if (cs.hasWhite()) colors.append('W');
+                if (cs.hasBlue()) colors.append('U');
+                if (cs.hasBlack()) colors.append('B');
+                if (cs.hasRed()) colors.append('R');
+                if (cs.hasGreen()) colors.append('G');
+            }
+            String text = st.getOracleText();
+            if (text == null || text.isBlank()) text = st.getAbilityText();
+            String cost = st.getManaCost() == null || st.isLand() ? "" : st.getManaCost().getSimpleString();
+            if (cost != null) cost = cost.replace("{", "").replace("}", "");
+            // Printed stats for the info card; the live values travel with each group.
+            cards.put(key, new View.CardInfo(key, st.getName(), cost == null ? "" : cost,
+                    String.valueOf(st.getType()), text == null ? "" : text.replace("\\n", "\n"), stats,
+                    colors.toString(), st.isLand()));
+        }
+        return key;
+    }
+
+    private View.Card card(CardView cv) {
+        String key = key(cv);
+        return new View.Card(cv.getId(), key, key == null ? "" : cv.getCurrentState().getName(), key == null);
+    }
+
+    private List<View.Card> cards(Iterable<CardView> views) {
+        List<View.Card> out = new ArrayList<>();
+        if (views != null) for (CardView cv : views) out.add(card(cv));
+        return out;
+    }
+
+    static int seatOf(GameView gv, PlayerView p) {
+        if (p == null) return -1;
+        int i = 0;
+        for (PlayerView q : gv.getPlayers()) { if (q == p || q.getId() == p.getId()) return i; i++; }
+        return -1;
+    }
+
+    View.Game map(GameView gv, PlayerView viewer, TokenGate gate) {
+        List<dev.mulligan.engineapi.TokenReserve.Entry> reserved = gate == null ? List.of() : gate.reserved();
+        Map<Long, Long> membership = new HashMap<>();
+        Map<Long, Long> attachedTo = new HashMap<>();       // an Aura or Equipment -> the permanent it sits on
+        List<View.Player> players = new ArrayList<>();
+        forge.game.combat.CombatView combat = gv.getCombat();
+        int seat = 0;
+        for (PlayerView p : gv.getPlayers()) {
+            List<CardView> field = new ArrayList<>();
+            if (p.getBattlefield() != null) for (CardView cv : p.getBattlefield()) field.add(cv);
+            Set<Integer> linked = new HashSet<>();           // either end of an attachment
+            for (CardView cv : field) {
+                if (cv.getAttachedTo() != null) {
+                    linked.add(cv.getId()); linked.add(cv.getAttachedTo().getId());
+                    attachedTo.put((long) cv.getId(), (long) cv.getAttachedTo().getId());
+                }
+            }
+            List<PermanentState> states = new ArrayList<>();
+            for (CardView cv : field) {
+                String key = key(cv);
+                CardStateView st = cv.getCurrentState();
+                boolean creature = st != null && st.isCreature();
+                int attackSeat = -1;
+                long attackTarget = 0, blocking = 0;
+                if (combat != null) {
+                    if (cv.isAttacking()) {
+                        forge.game.GameEntityView def = combat.getDefender(cv);
+                        if (def instanceof PlayerView dp) attackSeat = seatOf(gv, dp);
+                        else if (def instanceof CardView dc) attackTarget = dc.getId();
+                    }
+                    if (cv.isBlocking()) {
+                        for (CardView attacker : combat.getAttackers()) {
+                            forge.util.collect.FCollection<CardView> bl = combat.getBlockers(attacker);
+                            if (bl == null || bl.isEmpty()) bl = combat.getPlannedBlockers(attacker);
+                            if (bl != null && bl.contains(cv)) { blocking = attacker.getId(); break; }
+                        }
+                    }
+                }
+                states.add(new PermanentState(cv.getId(), seat, key, key == null ? "(face down)" : st.getName(),
+                        cv.isToken(), cv.isTapped(), cv.isSick() && creature, cv.isAttacking(), cv.isBlocking(),
+                        creature ? st.getPower() : 0, creature ? st.getToughness() : 0, cv.getDamage(),
+                        counters(cv), linked.contains(cv.getId()), attackSeat, attackTarget, blocking));
+            }
+            boolean me = viewer != null && p.getId() == viewer.getId();
+            // With a shared deck the one library and graveyard are kept by the last player; everyone shows those.
+            PlayerView piles = sharedDeck ? gv.getPlayers().get(gv.getPlayers().size() - 1) : p;
+            if (p.getHasLost() && !gv.isGameOver()) {
+                // Out of a game that goes on (conceded or lost): nothing of theirs is shown any more.
+                players.add(new View.Player(seat, p.getLife(), 0, 0, Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), List.of(), 0, List.of()));
+                seat++;
+                continue;
+            }
+            players.add(new View.Player(seat, p.getLife(), p.getZoneSize(ZoneType.Hand), piles.getZoneSize(ZoneType.Library),
+                    floating(p), Map.of(),
+                    me ? cards(p.getHand()) : List.of(),
+                    cards(piles.getGraveyard()), cards(p.getCards(ZoneType.Exile)), cards(p.getCommand()),
+                    PermanentGrouper.group(states, membership), field.size(), reserves(p, reserved, states)));
+            seat++;
+        }
+        List<View.StackItem> stack = new ArrayList<>();
+        if (gv.getStack() != null) {
+            for (StackItemView si : gv.getStack()) {
+                stack.add(new View.StackItem(si.getId(), seatOf(gv, si.getActivatingPlayer()),
+                        key(si.getSourceCard()), LogWords.prompt(clean(si.getText())), List.of()));
+            }
+        }
+        // Combat links were recorded as permanent ids; now that everyone is grouped, point them at groups.
+        for (int i = 0; i < players.size(); i++) {
+            View.Player pl = players.get(i);
+            List<View.PermanentGroup> fixed = new ArrayList<>(pl.battlefield().size());
+            for (View.PermanentGroup g : pl.battlefield()) {
+                Long host = attachedTo.get(g.groupId());        // attached permanents are never stacked, so group id = card id
+                if (g.attackTargetGroup() == 0 && g.blockedGroup() == 0 && host == null) { fixed.add(g); continue; }
+                fixed.add(new View.PermanentGroup(g.groupId(), g.controllerSeat(), g.cardKey(), g.name(), g.token(), g.tapped(),
+                        g.summoningSick(), g.attacking(), g.blocking(), g.power(), g.toughness(), g.damage(), g.counters(),
+                        g.count(), g.sampleIds(), g.attackSeat(),
+                        membership.getOrDefault(g.attackTargetGroup(), 0L), membership.getOrDefault(g.blockedGroup(), 0L),
+                        host == null ? 0L : membership.getOrDefault(host, host)));
+            }
+            players.set(i, new View.Player(pl.seat(), pl.life(), pl.handSize(), pl.librarySize(), pl.manaPool(), pl.counters(),
+                    pl.hand(), pl.graveyard(), pl.exile(), pl.command(), fixed, pl.permanentCount(), pl.reserves()));
+        }
+        idToGroup = membership;
+        return new View.Game(seatOf(gv, viewer), GameLogFile.round(gv.getTurn()), seatOf(gv, gv.getPlayerTurn()), -1,
+                gv.getPhase() == null ? "" : gv.getPhase().name(), players, stack);
+    }
+
+    /** This player's reserve stacks; each borrows the card key of a real token of the same name if one is out. */
+    private static List<View.Reserve> reserves(PlayerView p, List<dev.mulligan.engineapi.TokenReserve.Entry> reserved, List<PermanentState> states) {
+        List<View.Reserve> out = new ArrayList<>();
+        for (dev.mulligan.engineapi.TokenReserve.Entry e : reserved) {
+            if (e.seat() != p.getId()) continue;
+            String key = null;
+            for (PermanentState st : states) if (st.token() && e.tokenKey().equals(st.name())) { key = st.cardKey(); break; }
+            out.add(new View.Reserve(key, e.tokenKey(), e.count()));
+        }
+        return out;
+    }
+
+    static List<String> names(GameView gv) {
+        List<String> out = new ArrayList<>();
+        for (PlayerView p : gv.getPlayers()) out.add(p.getName());
+        return out;
+    }
+
+    /** Mana a player has made and not spent yet, by colour letter (W U B R G, C for colourless). Empty most of the time. */
+    static Map<String, Integer> floating(PlayerView p) {
+        Map<String, Integer> out = new java.util.LinkedHashMap<>();
+        byte[] colours = {forge.card.MagicColor.WHITE, forge.card.MagicColor.BLUE, forge.card.MagicColor.BLACK,
+                forge.card.MagicColor.RED, forge.card.MagicColor.GREEN, forge.card.MagicColor.COLORLESS};
+        String[] letters = {"W", "U", "B", "R", "G", "C"};
+        for (int i = 0; i < colours.length; i++) {
+            int n = p.getMana(colours[i]);
+            if (n > 0) out.put(letters[i], n);
+        }
+        return out;
+    }
+
+    private static final java.util.regex.Pattern TURN_LINE = java.util.regex.Pattern.compile("^Turn (\\d+) \\((.*)\\)$");
+
+    /** "Turn 29 (Alex)", the 29th turn anyone has taken, becomes "Turn 8 (Alex)": Alex's eighth turn. */
+    static String ownTurnNumber(String line) {
+        java.util.regex.Matcher m = TURN_LINE.matcher(line);
+        return m.matches() ? "Turn " + GameLogFile.round(Integer.parseInt(m.group(1))) + " (" + m.group(2) + ")" : line;
+    }
+
+    static List<String> log(GameView gv, int max) {
+        List<String> out = new ArrayList<>();
+        try {
+            // Oldest first. Phase changes and mana taps are left out: too noisy for the side panel.
+            for (GameLogEntry e : gv.getGameLog().getAllEntries()) {
+                if (e.type() == forge.game.GameLogEntryType.PHASE || e.type() == forge.game.GameLogEntryType.MANA) continue;
+                String line = LogWords.log(e.message());
+                if (line != null && e.type() == forge.game.GameLogEntryType.TURN) line = ownTurnNumber(line);
+                if (line != null) out.add(line);
+            }
+            if (out.size() > max) out = new ArrayList<>(out.subList(out.size() - max, out.size()));
+        } catch (RuntimeException e) {
+            // the log is being written by the game thread; the next refresh will get it
+        }
+        return out;
+    }
+}

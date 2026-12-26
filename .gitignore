@@ -1,0 +1,32 @@
+.gradle/
+build/
+out/
+*.class
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Never commit card data or images: they are fetched at runtime (see docs/ARCHITECTURE.md §8)
+cache/
+card-images/
+*.scryfall.json
+
+# Forge checkout used by engine-forge (git submodule or local clone)
+third_party/
+
+# Secrets for the Unraid stack
+server/.env
+data/
+
+# Built by build-app / the GitHub build, not kept in git
+mulligan-app.jar
+server/mulligan-relay.jar
+*.log
+
+# Your own decks stay on your computer. Only the Dandan shared deck ships with the project.
+decks/*
+!decks/dandan.dck
+
+# The first experiment's prebuilt jar
+engine-forge/spike/*.jar

@@ -1,0 +1,29 @@
+# A Mulligan server table: the rules engine with no window. One container plays one game,
+# exits, and is restarted for the next. Build from the project's top folder:
+#   docker build -f server/Dockerfile.table -t mulligan-table .
+# The build downloads the Forge release (about 300 MB) from GitHub.
+FROM eclipse-temurin:21-jdk AS build
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+RUN curl -fL -o /installer.jar https://github.com/Card-Forge/forge/releases/download/forge-2.0.16/forge-installer-2.0.16.jar \
+ && java -Djava.awt.headless=true -DINSTALL_PATH=/forge -jar /installer.jar -options-system \
+ && rm /installer.jar
+WORKDIR /src
+COPY protocol/src/main protocol
+COPY deckio/src/main deckio
+COPY engine-api/src/main engine-api
+COPY host/src/main host
+COPY engine-forge/src/main engine-forge-main
+COPY engine-forge/src/patched engine-forge-patched
+COPY engine-forge/src/check engine-forge-check
+RUN mkdir /out \
+ && javac -nowarn -encoding UTF-8 -d /out -cp /forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar $(find . -name "*.java") \
+ && jar --create --file /mulligan-table.jar -C /out .
+
+FROM eclipse-temurin:21-jre
+COPY --from=build --chown=65534:65534 /forge /forge
+COPY --from=build /mulligan-table.jar /mulligan-table.jar
+RUN mkdir /data && chown 65534:65534 /data
+USER 65534:65534
+ENV MULLIGAN_FORGE_DIR=/forge MULLIGAN_DATA_DIR=/data MULLIGAN_RELAY=relay:47101 JAVA_TOOL_OPTIONS="-Djava.awt.headless=true -Duser.home=/data"
+# Our classes go first so the one patched engine class is used.
+ENTRYPOINT ["java", "-Xmx1536m", "-Dtinylog.level=warn", "-cp", "/mulligan-table.jar:/forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar", "dev.mulligan.forge.DedicatedTable"]

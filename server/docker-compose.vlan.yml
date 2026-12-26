@@ -1,0 +1,56 @@
+# Mulligan on Unraid, isolated: the relay gets its own address on a separate VLAN and the
+# server tables sit on a private network with no way out at all.
+#
+# Before using this, in Unraid:
+#   Settings > Network Settings: add the VLAN (for example 50) with IPv4 address assignment "None"
+#   Settings > Docker (with Docker stopped): enable the custom network on br0.50 with the
+#     VLAN's subnet and gateway, and set "Host access to custom networks" to Disabled
+#
+# Then, from this folder:
+#   VLAN_NETWORK=br0.50 RELAY_IP=10.50.0.10 docker compose -f docker-compose.vlan.yml up -d --build
+#
+# Players reach the relay at RELAY_IP, port 47101. Nothing is published on Unraid's own address.
+
+services:
+  relay:
+    build: .
+    image: mulligan-relay
+    restart: unless-stopped
+    networks:
+      games:
+        ipv4_address: ${RELAY_IP:-10.50.0.10}
+      tables: {}
+    environment:
+      MULLIGAN_MAX_TABLES: "50"
+      MULLIGAN_MAX_CONNECTIONS: "300"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+
+  # Each copy holds one table: one game, then it exits and Docker starts it again fresh.
+  table:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.table
+    image: mulligan-table
+    restart: unless-stopped
+    depends_on: [relay]
+    networks: [tables]
+    environment:
+      MULLIGAN_RELAY: "relay:47101"
+    deploy:
+      replicas: 2
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    cpus: 2
+
+networks:
+  # The VLAN network Unraid created (Settings > Docker). The relay is the only thing on it.
+  games:
+    external: true
+    name: ${VLAN_NETWORK:-br0.50}
+  # Relay and tables talk here. "internal" means no route to anywhere else.
+  tables:
+    internal: true

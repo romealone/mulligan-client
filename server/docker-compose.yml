@@ -1,0 +1,41 @@
+# Mulligan on an Unraid box (or any machine with Docker): the relay, plus server tables.
+#
+# From this folder:
+#   docker compose up -d --build                    relay and 2 server tables
+#   docker compose up -d --build --scale table=6    more tables (about 2 GB of memory each at most)
+#   docker compose up -d --build relay              the relay only
+#
+# Then forward TCP port 47101 on your router to this machine and give your friends your
+# public address (or a dynamic-DNS name) as the "Server" in the app.
+
+services:
+  relay:
+    build: .
+    image: mulligan-relay
+    restart: unless-stopped
+    ports:
+      - "47101:47101"
+    environment:
+      MULLIGAN_MAX_TABLES: "200"
+      MULLIGAN_MAX_CONNECTIONS: "2000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+
+  # Each copy holds one table. It plays one game, exits, and Docker starts it again fresh.
+  table:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.table
+    image: mulligan-table
+    restart: unless-stopped
+    depends_on: [relay]
+    environment:
+      MULLIGAN_RELAY: "relay:47101"
+    deploy:
+      replicas: 2
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    cpus: 2
