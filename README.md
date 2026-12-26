@@ -24,21 +24,33 @@ Mulligan is the window, the table, the networking and the server around it.
 
 ## Get it and play
 
-Needs Java 17 or newer, and git.
+Download the file for your computer from the
+[latest release](https://github.com/romealone/mulligan-client/releases/tag/latest), unpack it
+anywhere, and start Mulligan. Java is inside the download; nothing has to be installed.
 
-1. `git clone https://github.com/romealone/mulligan.git` and go into the folder.
-2. Run `setup.bat` (Windows) or `./setup.sh` once. It downloads the Forge release (about
-   300 MB) and unpacks it into `third_party/`.
-3. Run `update.bat` or `./update.sh`. This gets the app itself: built on your computer if a
-   JDK is installed, otherwise downloaded from this repository's "latest" release (that needs
-   the GitHub command line tool `gh`, signed in, while the repository is private).
-4. Run `play.bat` or `./play.sh`.
+| Computer | File | Start |
+|----------|------|-------|
+| Windows | `Mulligan-windows.zip` | `Mulligan\Mulligan.exe` |
+| macOS (Apple silicon) | `Mulligan-mac-arm64.zip` | `Mulligan.app` |
+| Linux, Steam Deck | `Mulligan-linux.tar.gz` | `Mulligan/bin/Mulligan` |
 
-**To update later,** run `update.bat` or `./update.sh` again.
+**The first start** tells you what is still missing and asks before fetching it: the Forge
+rules engine (about 310 MB to download, once). It is downloaded from Forge's own release
+page, checked, and set up by itself. After that everything except online play and new card
+pictures works with no internet connection.
+
+The downloads are not signed, so the first start needs one extra click: on Windows
+"More info" then "Run anyway"; on macOS right-click the app and choose Open.
+
+Your decks, settings, logs and the rules engine live in the `Mulligan` folder in your home
+folder. **To update,** download the new file and replace the old one; that folder is kept.
+
+**From the source instead** (needs Java 17 or newer): run `setup` once, then `build-app`,
+then `play`. Decks and data are then in the project folder.
 
 ## Decks
 
-Every deck is one text file in `decks/`. Plain lists as exported by Archidekt, Moxfield,
+Every deck is one text file in the `decks` folder (`Mulligan/decks` in your home folder). Plain lists as exported by Archidekt, Moxfield,
 MTGGoldfish or Arena work, and so do Forge `.dck` files. A deck with a Commander section is
 offered for Commander; the others for Constructed. Your decks stay on your computer: the
 folder is not part of the repository, apart from the Dandan starter list.
@@ -63,22 +75,19 @@ itself and the seat is held for two minutes.
 
 ## Your own server
 
-The server is one container holding the relay and as many tables as you want games at
-once (or two containers, with the relay kept apart). GitHub builds the image on every push
-to `main`, and the server replaces it with the newest build by itself once a day. Set-up for Unraid or any machine with
-Docker is in [server/README.md](server/README.md).
+Everything for hosting (the relay, server tables, Docker files, set-up for Unraid) is in its
+own project, [mulligan-server](https://github.com/romealone/mulligan-server). Players never
+need it: the app plays solo by itself and connects to a server only if you give it one.
 
 ## What GitHub builds
 
-Every push to `main` runs the checks and publishes (see `.github/workflows/build.yml`):
-
-- `mulligan-app.jar` on the **latest** release, which is what `update` downloads;
-- the server image `ghcr.io/romealone/mulligan-server` (relay and server tables).
+Every push to `main` runs the checks, then builds the three downloads above and
+`mulligan-app.jar`, and puts them on the **latest** release (see `.github/workflows/build.yml`).
 
 ## If something goes wrong
 
-Every game writes its own log file to `data/logs/games/`, and each run of the app writes
-`data/logs/last-run.log`. Those two files say what happened, including why a window froze.
+Every game writes its own log file to `Mulligan/data/logs/games/` in your home folder, and
+each run of the app writes `data/logs/last-run.log` there. Those two files say what happened, including why a window froze.
 
 ## For developers
 
@@ -90,8 +99,10 @@ Every game writes its own log file to `data/logs/games/`, and each run of the ap
 | `host/` | Hosting a game: seats, the network, encryption, the relay client |
 | `engine-forge/` | The adapter to Forge, a few patched Forge classes (`PATCHES.md`), and the engine checks |
 | `client-core/`, `client-gdx/` | The window: menus, deck editor, the table |
-| `app/` | The entry point that puts window and engine together |
-| `server/` | The relay, and the container files |
+| `app/` | The entry point that puts window and engine together, and the first-start set-up (`Launcher`) |
+| `server/` | The relay's code (the app's tests use it); hosting files are in mulligan-server |
+| `package.sh` | Makes the download for the computer it runs on |
+| `tools/sync-server.sh` | Copies the shared code into a mulligan-server checkout |
 | `docs/` | Architecture, roadmap, and every decision with its reason (`DECISIONS.md`) |
 
 `gradle check` (JDK 21, Gradle 8) builds the modules and runs their self-tests. The modules

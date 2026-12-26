@@ -1,10 +1,10 @@
-# Every push to main: run the checks, build the app, and publish
-#   - the app (mulligan-app.jar) on the "latest" release of this repository
-#   - the server image on GitHub's container registry: ghcr.io/<owner>/mulligan-server:latest
-#     (the relay and the server tables in one image; see server/entrypoint.sh)
-# A server that runs that image with the updater in server/docker-compose.ghcr.yml
-# picks the new one up by itself.
-name: Build and publish
+# Builds Mulligan on every push to the main branch (and by hand from the Actions tab).
+#
+# It checks the code, then publishes on the "latest" release of this repository:
+#   - Mulligan-windows.zip, Mulligan-mac-arm64.zip, Mulligan-linux.tar.gz: the app with its
+#     own Java inside, one per kind of computer
+#   - mulligan-app.jar: the app alone, for running from the source folder
+name: Build
 
 on:
   push:
@@ -12,8 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write      # to publish the app on the "latest" release
-  packages: write      # to publish the container images
+  contents: write      # to publish on the "latest" release
 
 env:
   FORGE_VERSION: "2.0.16"
@@ -64,40 +63,75 @@ jobs:
           run FloatManaCheck "$FORGE" /tmp/mulligan-data $T/float-test.dck $T/lands-test.dck
           run StopsCheck "$FORGE" /tmp/mulligan-data $T/decks/green.dck $T/lands-test.dck
 
-      - name: Publish the app on the "latest" release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          NOTES="Built from commit $GITHUB_SHA. Put mulligan-app.jar next to play.bat (update.bat does this for you)."
-          if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest mulligan-app.jar --clobber
-            gh release edit latest --notes "$NOTES"
-          else
-            gh release create latest mulligan-app.jar --title "Latest build" --notes "$NOTES" --prerelease
-          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-jar
+          path: mulligan-app.jar
+          retention-days: 3
 
-  images:
-    name: Server image
+  package:
+    name: Download for ${{ matrix.name }}
     needs: app
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, file: Mulligan-windows.zip, start: build/package/Mulligan/Mulligan.exe }
+          - { name: macOS,   os: macos-latest,   file: Mulligan-mac-arm64.zip, start: build/package/Mulligan.app/Contents/MacOS/Mulligan }
+          - { name: Linux,   os: ubuntu-latest,  file: Mulligan-linux.tar.gz, start: build/package/Mulligan/bin/Mulligan }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-
-      - name: Sign in to the container registry
-        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-      - name: Build and push
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-jar
+      - name: Make the download
+        run: ./package.sh
+      # Starts the packaged app the way a player would, lets it fetch and set up the rules
+      # engine with nobody at the keyboard, and has its own Java read every stock deck.
+      - name: First start, with nobody at the keyboard
+        env:
+          MULLIGAN_HOME: ${{ runner.temp }}/mulligan-home
+          MULLIGAN_SETUP_YES: "1"
+          MULLIGAN_SETUP_CHECK: "1"
+          JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
         run: |
-          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
-          SHORT=${GITHUB_SHA::7}
-          IMAGE=ghcr.io/$OWNER/mulligan-server
-          docker build -f server/Dockerfile.table -t $IMAGE:latest -t $IMAGE:$SHORT .
-          # A quick look that the image starts: the relay must answer inside it.
-          docker run -d --name smoke -e MULLIGAN_TABLES=1 $IMAGE:latest
-          for i in $(seq 1 60); do docker logs smoke 2>&1 | grep -q "ready, join code" && break; sleep 2; done
-          docker logs smoke 2>&1 | grep -v "was not assigned" | tail -20
-          docker logs smoke 2>&1 | grep -q "ready, join code"
-          docker rm -f smoke
-          docker image ls $IMAGE
-          docker push --all-tags $IMAGE
+          "${{ matrix.start }}"
+          echo "exit code $?"
+          ls "$MULLIGAN_HOME/engine" | head -20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: download-${{ matrix.name }}
+          path: build/package/${{ matrix.file }}
+          retention-days: 3
+
+  publish:
+    name: Publish
+    needs: [app, package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: out
+      - name: Put the files on the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l out
+          NOTES="Built from commit $GITHUB_SHA. Download the file for your computer, unpack it and start Mulligan. The first start offers to fetch the rules engine."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest out/* --clobber
+            gh release edit latest --notes "$NOTES"
+          else
+            gh release create latest out/* --title "Latest build" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi

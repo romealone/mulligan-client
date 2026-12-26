@@ -9,5 +9,5 @@ dir /s /b protocol\src\main\*.java deckio\src\main\*.java engine-api\src\main\*.
 javac -nowarn -encoding UTF-8 --release 17 -d build\app-classes -cp "%FJAR%" @build\sources.txt
 if errorlevel 1 exit /b 1
 xcopy /E /I /Y /Q app\src\main\resources build\app-classes >nul
-jar --create --file mulligan-app.jar -C build\app-classes .
+jar --create --file mulligan-app.jar --main-class dev.mulligan.app.Launcher -C build\app-classes .
 echo built mulligan-app.jar
