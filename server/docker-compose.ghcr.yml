@@ -1,52 +1,40 @@
-# Mulligan on a server (Unraid or anything with Docker), from the images GitHub builds,
-# kept up to date by itself.
+# Mulligan on a server (Unraid or anything with Docker) in ONE container: the relay and
+# the server tables together, from the image GitHub builds, kept up to date by itself.
 #
-# Every push to the main branch on GitHub builds new images. The "updater" below looks for
-# new ones once a day at 05:00 and restarts the relay and the tables on them. It runs at
-# night on purpose: a table that is restarted loses the game being played on it.
+# Every push to the main branch on GitHub builds a new image. The "updater" below looks
+# for a new one once a day at 05:00 and restarts Mulligan on it. It runs at night on
+# purpose: restarting ends any game being played on a server table.
 #
 # One-time set-up is in server/README.md ("From GitHub, updating itself"). In short:
-#   1. cp server/ghcr.env.example server/.env     and fill in your GitHub name
+#   1. copy ghcr.env.example to .env next to this file and fill in your GitHub name
 #   2. docker login ghcr.io                       (only while the repository is private)
 #   3. docker compose -f docker-compose.ghcr.yml up -d
 #
 # To update right now instead of waiting for 05:00:
 #   docker compose -f docker-compose.ghcr.yml pull && docker compose -f docker-compose.ghcr.yml up -d
+#
+# Prefer the relay (the part the internet reaches) kept apart from the rules engine?
+# Use docker-compose.ghcr-split.yml instead: one container for the relay, one for all tables.
 
 services:
-  relay:
-    image: ghcr.io/${GITHUB_OWNER:?set GITHUB_OWNER in server/.env}/mulligan-relay:latest
+  mulligan:
+    image: ghcr.io/${GITHUB_OWNER:?set GITHUB_OWNER in .env}/mulligan-server:latest
     restart: unless-stopped
     ports:
       - "${RELAY_PORT:-47101}:47101"
     environment:
+      MULLIGAN_MODE: "all"
+      MULLIGAN_TABLES: "${TABLES:-2}"        # each table is one game at a time, about 2 GB of memory at most
       MULLIGAN_MAX_TABLES: "200"
       MULLIGAN_MAX_CONNECTIONS: "2000"
-    read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 384m
+    mem_limit: ${MEMORY:-5g}                 # room for the relay and TABLES tables
     labels:
       com.centurylinklabs.watchtower.enable: "true"
 
-  # Each copy holds one table. It plays one game, exits, and Docker starts it again fresh.
-  table:
-    image: ghcr.io/${GITHUB_OWNER}/mulligan-table:latest
-    restart: unless-stopped
-    depends_on: [relay]
-    environment:
-      MULLIGAN_RELAY: "relay:47101"
-    deploy:
-      replicas: ${TABLES:-2}
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 2g
-    cpus: 2
-    labels:
-      com.centurylinklabs.watchtower.enable: "true"
-
-  # Pulls new images and restarts the two services above. It only touches containers
-  # that carry the label, so nothing else on the server is updated by it.
+  # Pulls a new image and restarts the container above. It only touches containers that
+  # carry the label, so nothing else on the server is updated by it.
   # (nickfedor/watchtower is the maintained continuation of containrrr/watchtower,
   # which was archived in December 2025.)
   updater:
@@ -54,7 +42,7 @@ services:
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # The sign-in for ghcr.io made by "docker login" (needed while the images are private).
+      # The sign-in for ghcr.io made by "docker login" (needed while the image is private).
       - ${DOCKER_CONFIG_FILE:-/root/.docker/config.json}:/config.json:ro
     environment:
       TZ: ${TZ:-America/New_York}

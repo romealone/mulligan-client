@@ -1,29 +1,45 @@
-# A Mulligan server table: the rules engine with no window. One container plays one game,
-# exits, and is restarted for the next. Build from the project's top folder:
-#   docker build -f server/Dockerfile.table -t mulligan-table .
+# The Mulligan server in one image: the relay, and the rules engine with no window for
+# server tables. What a container made from it runs is chosen with MULLIGAN_MODE:
+#   all (default)   the relay and MULLIGAN_TABLES tables together, in one container
+#   relay           only the relay
+#   tables          MULLIGAN_TABLES tables, reaching a relay named in MULLIGAN_RELAY
+# See server/entrypoint.sh. Build from the project's top folder:
+#   docker build -f server/Dockerfile.table -t mulligan-server .
 # The build downloads the Forge release (about 300 MB) from GitHub.
 FROM eclipse-temurin:21-jdk AS build
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 RUN curl -fL -o /installer.jar https://github.com/Card-Forge/forge/releases/download/forge-2.0.16/forge-installer-2.0.16.jar \
  && java -Djava.awt.headless=true -DINSTALL_PATH=/forge -jar /installer.jar -options-system \
  && rm /installer.jar
+# A server has no window: leave out what only a window uses (the adventure mode, music, sounds,
+# other programs' jars, and every language but English). This halves the image.
+RUN cd /forge \
+ && rm -rf res/adventure res/music res/sound docs Uninstaller *.exe *.sh *.command *.cmd \
+           adventure-editor-jar-with-dependencies.jar forge-gui-desktop-2.0.16-jar-with-dependencies.jar gdx-particle-editor.jar \
+ && find res/languages -type f ! -name 'en-US*' -delete
 WORKDIR /src
 COPY protocol/src/main protocol
 COPY deckio/src/main deckio
 COPY engine-api/src/main engine-api
 COPY host/src/main host
+COPY server/src/main server
 COPY engine-forge/src/main engine-forge-main
 COPY engine-forge/src/patched engine-forge-patched
 COPY engine-forge/src/check engine-forge-check
 RUN mkdir /out \
  && javac -nowarn -encoding UTF-8 -d /out -cp /forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar $(find . -name "*.java") \
- && jar --create --file /mulligan-table.jar -C /out .
+ && jar --create --file /mulligan-server.jar -C /out .
 
 FROM eclipse-temurin:21-jre
+LABEL org.opencontainers.image.source="https://github.com/romealone/mulligan" \
+      org.opencontainers.image.description="Mulligan server: relay and server tables" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
 COPY --from=build --chown=65534:65534 /forge /forge
-COPY --from=build /mulligan-table.jar /mulligan-table.jar
+COPY --from=build /mulligan-server.jar /mulligan-server.jar
+COPY --chmod=755 server/entrypoint.sh /entrypoint.sh
 RUN mkdir /data && chown 65534:65534 /data
 USER 65534:65534
-ENV MULLIGAN_FORGE_DIR=/forge MULLIGAN_DATA_DIR=/data MULLIGAN_RELAY=relay:47101 JAVA_TOOL_OPTIONS="-Djava.awt.headless=true -Duser.home=/data"
-# Our classes go first so the one patched engine class is used.
-ENTRYPOINT ["java", "-Xmx1536m", "-Dtinylog.level=warn", "-cp", "/mulligan-table.jar:/forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar", "dev.mulligan.forge.DedicatedTable"]
+ENV MULLIGAN_FORGE_DIR=/forge MULLIGAN_DATA_DIR=/data MULLIGAN_MODE=all MULLIGAN_TABLES=2
+EXPOSE 47101
+# In the class path our classes go first, so the patched engine classes are the ones used.
+ENTRYPOINT ["/entrypoint.sh"]

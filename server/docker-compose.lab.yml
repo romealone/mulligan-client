@@ -3,7 +3,7 @@
 #
 #   LAB_ARGS="format=Commander decks=/checkdecks/edh_white.dck,/checkdecks/edh_blue.dck,/checkdecks/edh_black.dck games=100000" \
 #     docker compose -f docker-compose.lab.yml up -d --scale lab=16
-#   docker compose -f docker-compose.lab.yml run --rm --entrypoint java lab -cp /mulligan-table.jar:/forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar dev.mulligan.forge.AiLab report /results
+#   docker compose -f docker-compose.lab.yml run --rm --entrypoint java lab -cp /mulligan-server.jar:/forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar dev.mulligan.forge.AiLab report /results
 #   docker compose -f docker-compose.lab.yml down          (to stop)
 #
 # Each copy uses one or two CPU cores and up to 2 GB of memory. A copy that meets a stuck
@@ -17,7 +17,7 @@ services:
       dockerfile: server/Dockerfile.table
     restart: unless-stopped
     network_mode: none            # the lab needs no network at all
-    entrypoint: ["sh", "-c", "exec java -Xmx1536m -Dtinylog.level=warn -cp /mulligan-table.jar:/forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar dev.mulligan.forge.AiLab play /forge /data /results ${LAB_ARGS:-format=Constructed decks=/decks/white.dck,/decks/blue.dck,/decks/black.dck,/decks/red.dck,/decks/green.dck games=100000} worker=$$(hostname)"]
+    entrypoint: ["sh", "-c", "exec java -Xmx1536m -Dtinylog.level=warn -cp /mulligan-server.jar:/forge/forge-gui-mobile-dev-2.0.16-jar-with-dependencies.jar dev.mulligan.forge.AiLab play /forge /data /results ${LAB_ARGS:-format=Constructed decks=/checkdecks/white.dck,/checkdecks/blue.dck,/checkdecks/black.dck,/checkdecks/red.dck,/checkdecks/green.dck games=100000} worker=$$(hostname)"]
     volumes:
       - ../decks:/decks:ro
       - ../engine-forge/src/check/decks:/checkdecks:ro

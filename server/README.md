@@ -9,38 +9,49 @@ It has no dependencies, keeps nothing on disk, and uses very little memory (capp
 
 ## From GitHub, updating itself (recommended)
 
-Every push to the `main` branch on GitHub builds two images and publishes them on GitHub's
-container registry: `ghcr.io/<you>/mulligan-relay` and `ghcr.io/<you>/mulligan-table`. The
-server runs those images, and a small updater container replaces them with the newest
-build once a day at 05:00. Nothing is built on the server and no project files are needed
-there except the two small files below.
+Every push to the `main` branch on GitHub builds one image and publishes it on GitHub's
+container registry: `ghcr.io/<you>/mulligan-server`. It holds both the relay and the rules
+engine for server tables. The server runs that image, and a small updater container
+replaces it with the newest build once a day at 05:00. Nothing is built on the server.
 
-1. On the server make a folder, for example `/mnt/user/appdata/mulligan`, and put
-   `docker-compose.ghcr.yml` and `ghcr.env.example` from this folder in it. Rename
+There are two ways to run it. Both use the same image and the same `.env` file.
+
+| File | Containers | When |
+|------|------------|------|
+| `docker-compose.ghcr.yml` | **one**: relay and all tables together | the simple choice |
+| `docker-compose.ghcr-split.yml` | **two**: the relay, and one container for all tables | the relay (the only part the internet reaches) is kept apart from the rules engine, read-only and tiny |
+
+Set-up:
+
+1. On the server make a folder, for example `/mnt/user/appdata/mulligan`, and put the
+   compose file you chose and `ghcr.env.example` from this folder in it. Rename
    `ghcr.env.example` to `.env` and set `GITHUB_OWNER` to your GitHub name in lower case.
-2. **While the repository is private, the images are private too**, so the server has to sign in:
+2. **While the repository is private, the image is private too**, so the server has to sign in:
    - On GitHub: Settings → Developer settings → Personal access tokens → Tokens (classic) →
      Generate new token, with only the **read:packages** box ticked. Copy the token.
    - On the server: `docker login ghcr.io -u <your GitHub name>` and paste the token as the password.
    - On Unraid, `/root` is lost at reboot. Copy the sign-in somewhere that survives and tell
      the updater where it is (the last lines of `.env` show how).
 
-   Once the repository is public (or you make the two packages public on GitHub), skip this step.
+   Once the repository is public (or you make the package public on GitHub), skip this step.
 3. Start it: `docker compose -f docker-compose.ghcr.yml up -d`
    (Unraid needs the *Compose Manager* plugin for `docker compose`.)
 4. Forward **TCP port 47101** on your router to the server, as below.
 
 Good to know:
 
+- **Tables.** `TABLES` in `.env` is how many games can run at once. Inside the container
+  each table is its own process that plays one game, exits and is started again fresh.
+  Allow about 2 GB of memory per table and set `MEMORY` to match.
 - The updater only touches the Mulligan containers (they carry a label); nothing else on the
   server is updated by it.
-- A table that is restarted loses the game on it, which is why updates happen at 05:00.
+- Restarting ends any game on a server table, which is why updates happen at 05:00.
   To update at once: `docker compose -f docker-compose.ghcr.yml pull` then `... up -d`.
 - To stop updating by itself, remove the `updater` service from the file.
-- More tables: set `TABLES` in `.env`.
-- The stricter network layout in `docker-compose.vlan.yml` (relay on its own VLAN, tables
-  on a network with no way out) builds from the project folder; to use it with the GitHub
-  images, replace its two `build:` blocks with the `image:` lines from `docker-compose.ghcr.yml`.
+- Without Compose, the one-container form is a single command:
+  `docker run -d --name mulligan --restart unless-stopped -p 47101:47101 -e MULLIGAN_TABLES=2 ghcr.io/<you>/mulligan-server:latest`
+- What the container runs is chosen by `MULLIGAN_MODE`: `all` (default), `relay`, or `tables`
+  (with `MULLIGAN_RELAY` naming the relay). See `entrypoint.sh`.
 
 ## Build it on the server instead
 

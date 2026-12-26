@@ -63,9 +63,9 @@ itself and the seat is held for two minutes.
 
 ## Your own server
 
-The server is two small containers: the relay, and as many table containers as you want
-games at once. GitHub builds the images on every push to `main`, and the server replaces
-them with the newest build by itself once a day. Set-up for Unraid or any machine with
+The server is one container holding the relay and as many tables as you want games at
+once (or two containers, with the relay kept apart). GitHub builds the image on every push
+to `main`, and the server replaces it with the newest build by itself once a day. Set-up for Unraid or any machine with
 Docker is in [server/README.md](server/README.md).
 
 ## What GitHub builds
@@ -73,7 +73,7 @@ Docker is in [server/README.md](server/README.md).
 Every push to `main` runs the checks and publishes (see `.github/workflows/build.yml`):
 
 - `mulligan-app.jar` on the **latest** release, which is what `update` downloads;
-- the server images `ghcr.io/romealone/mulligan-relay` and `ghcr.io/romealone/mulligan-table`.
+- the server image `ghcr.io/romealone/mulligan-server` (relay and server tables).
 
 ## If something goes wrong
 

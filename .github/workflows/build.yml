@@ -1,9 +1,9 @@
 # Every push to main: run the checks, build the app, and publish
 #   - the app (mulligan-app.jar) on the "latest" release of this repository
-#   - the two server images on GitHub's container registry:
-#       ghcr.io/<owner>/mulligan-relay:latest   and   ghcr.io/<owner>/mulligan-table:latest
-# A server that runs those images with the updater in server/docker-compose.ghcr.yml
-# picks the new ones up by itself.
+#   - the server image on GitHub's container registry: ghcr.io/<owner>/mulligan-server:latest
+#     (the relay and the server tables in one image; see server/entrypoint.sh)
+# A server that runs that image with the updater in server/docker-compose.ghcr.yml
+# picks the new one up by itself.
 name: Build and publish
 
 on:
@@ -77,7 +77,7 @@ jobs:
           fi
 
   images:
-    name: Server images
+    name: Server image
     needs: app
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -91,7 +91,13 @@ jobs:
         run: |
           OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           SHORT=${GITHUB_SHA::7}
-          docker build -t ghcr.io/$OWNER/mulligan-relay:latest -t ghcr.io/$OWNER/mulligan-relay:$SHORT server
-          docker build -f server/Dockerfile.table -t ghcr.io/$OWNER/mulligan-table:latest -t ghcr.io/$OWNER/mulligan-table:$SHORT .
-          docker push --all-tags ghcr.io/$OWNER/mulligan-relay
-          docker push --all-tags ghcr.io/$OWNER/mulligan-table
+          IMAGE=ghcr.io/$OWNER/mulligan-server
+          docker build -f server/Dockerfile.table -t $IMAGE:latest -t $IMAGE:$SHORT .
+          # A quick look that the image starts: the relay must answer inside it.
+          docker run -d --name smoke -e MULLIGAN_TABLES=1 $IMAGE:latest
+          for i in $(seq 1 60); do docker logs smoke 2>&1 | grep -q "ready, join code" && break; sleep 2; done
+          docker logs smoke 2>&1 | grep -v "was not assigned" | tail -20
+          docker logs smoke 2>&1 | grep -q "ready, join code"
+          docker rm -f smoke
+          docker image ls $IMAGE
+          docker push --all-tags $IMAGE

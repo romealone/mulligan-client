@@ -1,0 +1,52 @@
+# Mulligan on a server in TWO containers: one for the relay, one for all the tables.
+# Same image, same self-updating as docker-compose.ghcr.yml; the difference is that the
+# relay, which is the only part the internet reaches, is a tiny locked-down container on
+# its own, and the rules engine runs in another that is not published to the outside.
+#
+#   docker compose -f docker-compose.ghcr-split.yml up -d
+
+services:
+  relay:
+    image: ghcr.io/${GITHUB_OWNER:?set GITHUB_OWNER in .env}/mulligan-server:latest
+    restart: unless-stopped
+    ports:
+      - "${RELAY_PORT:-47101}:47101"
+    environment:
+      MULLIGAN_MODE: "relay"
+      MULLIGAN_MAX_TABLES: "200"
+      MULLIGAN_MAX_CONNECTIONS: "2000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  # Every table lives in this one container. Each is its own process inside it that plays
+  # one game, exits, and is started again fresh.
+  tables:
+    image: ghcr.io/${GITHUB_OWNER}/mulligan-server:latest
+    restart: unless-stopped
+    depends_on: [relay]
+    environment:
+      MULLIGAN_MODE: "tables"
+      MULLIGAN_RELAY: "relay:47101"
+      MULLIGAN_TABLES: "${TABLES:-2}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${MEMORY:-5g}
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  updater:
+    image: nickfedor/watchtower:latest
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DOCKER_CONFIG_FILE:-/root/.docker/config.json}:/config.json:ro
+    environment:
+      TZ: ${TZ:-America/New_York}
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_SCHEDULE: "0 0 5 * * *"

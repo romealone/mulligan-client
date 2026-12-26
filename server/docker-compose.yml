@@ -32,6 +32,8 @@ services:
     restart: unless-stopped
     depends_on: [relay]
     environment:
+      MULLIGAN_MODE: "tables"          # this image can also run the relay; here it only holds a table
+      MULLIGAN_TABLES: "1"
       MULLIGAN_RELAY: "relay:47101"
     deploy:
       replicas: 2
