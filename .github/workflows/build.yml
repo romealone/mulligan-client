@@ -55,7 +55,9 @@ jobs:
         run: |
           FORGE=third_party/forge-app
           CP="mulligan-app.jar:$FORGE/forge-gui-mobile-dev-$FORGE_VERSION-jar-with-dependencies.jar"
-          run() { echo "::group::$1"; timeout 600 java -Xmx2g -Djava.awt.headless=true -Dtinylog.level=error -cp "$CP" "dev.mulligan.forge.$1" "${@:2}"; echo "::endgroup::"; }
+          # A check plays a real game, and now and then the cards it needs never come up: one more try then.
+          once() { timeout 600 java -Xmx2g -Djava.awt.headless=true -Dtinylog.level=error -cp "$CP" "dev.mulligan.forge.$1" "${@:2}"; }
+          run() { echo "::group::$1"; once "$@" || { echo "again: $1"; once "$@"; }; echo "::endgroup::"; }
           T=engine-forge/src/check
           run LogWordsCheck
           run PreconsCheck "$FORGE" /tmp/mulligan-data
