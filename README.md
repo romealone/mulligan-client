@@ -39,8 +39,13 @@ rules engine (about 310 MB to download, once). It is downloaded from Forge's own
 page, checked, and set up by itself. After that everything except online play and new card
 pictures works with no internet connection.
 
-The downloads are not signed, so the first start needs one extra click: on Windows
-"More info" then "Run anyway"; on macOS right-click the app and choose Open.
+The downloads are not signed, so the first start needs an extra step:
+
+- **Windows:** "More info", then "Run anyway".
+- **macOS:** the first try says *"Mulligan" Not Opened*. Click **Done**, open **System
+  Settings → Privacy & Security**, scroll down to *"Mulligan" was blocked*, and click
+  **Open Anyway**. Needed once. (Or in Terminal: `xattr -dr com.apple.quarantine` followed
+  by a space and the app dragged into the window.)
 
 Your decks, settings, logs and the rules engine live in the `Mulligan` folder in your home
 folder. **To update,** download the new file and replace the old one; that folder is kept.
