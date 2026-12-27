@@ -55,11 +55,13 @@ final class Menus {
         List<DeckFile> out = new ArrayList<>();
         for (Path dir : services.stockDeckDirs()) {
             if (!Files.isDirectory(dir)) continue;
+            if (sets.isEmpty() && dir.getParent() != null && dir.getParent().getParent() != null) readSets(dir.getParent().getParent().resolve("editions"));
             try (Stream<Path> files = Files.list(dir)) {
                 for (Path f : (Iterable<Path>) files.sorted()::iterator) {
                     if (!f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".dck")) continue;
                     try {
-                        Deck d = DecklistParser.parse(f.getFileName().toString().replaceFirst("\\.[^.]*$", ""), Files.readString(f));
+                        String text = Files.readString(f);
+                        Deck d = DecklistParser.parse(f.getFileName().toString().replaceFirst("\\.[^.]*$", ""), text);
                         if (d.entries().isEmpty()) continue;
                         String note = "Precon";
                         java.util.regex.Matcher m = PRECON_NAME.matcher(d.name());
@@ -69,6 +71,14 @@ final class Menus {
                         }
                         out.add(new DeckFile(f, d));
                         stockNote.put(f, note);
+                        // Which set it came out in: the code in the file name, else a "Set=" line in the file.
+                        String code = m.matches() ? m.group(2) : null;
+                        if (code == null) {
+                            java.util.regex.Matcher inFile = SET_LINE.matcher(text);
+                            if (inFile.find()) code = inFile.group(1);
+                        }
+                        stockSet.put(f, code == null ? "" : code.toUpperCase(Locale.ROOT));
+                        if (m.matches()) stockYear.put(f, m.group(3));
                     } catch (IOException | RuntimeException e) {
                         // one unreadable file: leave it out
                     }
@@ -77,7 +87,10 @@ final class Menus {
                 // no precons folder: the player's own decks are still there
             }
         }
-        out.sort(Comparator.comparing(d -> d.deck().name().toLowerCase(Locale.ROOT)));
+        // Newest set first, then older and older; inside a set, by name. Decks of no known set come last.
+        out.sort(Comparator.comparing((DeckFile d) -> setDate(d.path())).reversed()
+                .thenComparing(d -> setTitle(d.path()))
+                .thenComparing(d -> d.deck().name().toLowerCase(Locale.ROOT)));
         // The engine keeps some decks twice, once with the year in the file name and once without. One is enough.
         Map<String, DeckFile> dated = new HashMap<>();
         for (DeckFile d : out) if (!stockNote.get(d.path()).equals("Precon")) dated.put(d.commander() + "|" + d.deck().name().toLowerCase(Locale.ROOT), d);
@@ -87,6 +100,69 @@ final class Menus {
     }
 
     private boolean isStock(DeckFile d) { return stockNote.containsKey(d.path()); }
+
+    // ---- which set a precon belongs to -------------------------------------------------------------
+    private record SetInfo(String name, String date) {}
+    private final Map<String, SetInfo> sets = new HashMap<>();          // by set code, from the engine's list of sets
+    private final Map<Path, String> stockSet = new HashMap<>();         // precon file to set code ("" when unknown)
+    private final Map<Path, String> stockYear = new HashMap<>();
+    private final java.util.Set<Path> headers = new java.util.HashSet<>();   // made-up rows that only carry a set's title
+    private final Map<String, String> identities = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.regex.Pattern SET_LINE = java.util.regex.Pattern.compile("(?m)^Set=([A-Za-z0-9]+)\\s*$");
+
+    /** The engine keeps one small file per set with its code, name and release date. */
+    private void readSets(Path dir) {
+        if (!Files.isDirectory(dir)) return;
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String code = null, name = null, date = null;
+                try (java.io.BufferedReader in = Files.newBufferedReader(f)) {
+                    String l;
+                    for (int n = 0; n < 12 && (l = in.readLine()) != null; n++) {
+                        if (l.startsWith("Code=")) code = l.substring(5).strip();
+                        else if (l.startsWith("Name=")) name = l.substring(5).strip();
+                        else if (l.startsWith("Date=")) date = l.substring(5).strip();
+                    }
+                } catch (IOException | RuntimeException e) {
+                    continue;
+                }
+                if (code != null && name != null) sets.put(code.toUpperCase(Locale.ROOT), new SetInfo(name, date == null ? "" : date));
+            }
+        } catch (IOException e) {
+            // no list of sets: precons are then grouped by the year in their name
+        }
+    }
+
+    /** When a precon's set came out, as text that sorts by time ("2025-04-11"). */
+    private String setDate(Path deck) {
+        SetInfo set = sets.get(stockSet.getOrDefault(deck, ""));
+        if (set != null && !set.date().isEmpty()) return set.date();
+        return stockYear.getOrDefault(deck, "0000");
+    }
+
+    private String setTitle(Path deck) {
+        String code = stockSet.getOrDefault(deck, "");
+        SetInfo set = sets.get(code);
+        String year = setDate(deck).substring(0, Math.min(4, setDate(deck).length()));
+        if (set != null) return set.name() + (year.equals("0000") ? "" : "  \u00b7  " + year);
+        return code.isEmpty() ? "Other precons" : code + (year.equals("0000") ? "" : "  \u00b7  " + year);
+    }
+
+    /** The commanders of a deck, by name. */
+    private static List<String> commandersOf(Deck deck) {
+        List<String> out = new ArrayList<>();
+        for (Deck.Entry e : deck.entries()) if (e.section() == Section.COMMANDER) out.add(e.cardName());
+        return out;
+    }
+
+    /** The colour identity of a deck's commanders together, in WUBRG order. */
+    private String identityOf(Deck deck) {
+        StringBuilder all = new StringBuilder();
+        for (String name : commandersOf(deck)) all.append(identities.computeIfAbsent(name, services::colorIdentity));
+        StringBuilder out = new StringBuilder();
+        for (char c : "WUBRG".toCharArray()) if (all.indexOf(String.valueOf(c)) >= 0) out.append(c);
+        return out.toString();
+    }
 
     /** Which tab each deck list is on: true = Precons, false = Your Decks. Keyed by list. */
     private final Map<String, Boolean> onPrecons = new HashMap<>();
@@ -112,7 +188,27 @@ final class Menus {
         boolean precons = Boolean.TRUE.equals(onPrecons.get(id));
         String want = ui.field("find-" + id).strip().toLowerCase(Locale.ROOT);
         List<DeckFile> out = new ArrayList<>();
-        for (DeckFile d : fit) if (isStock(d) == precons && (want.isEmpty() || d.deck().name().toLowerCase(Locale.ROOT).contains(want))) out.add(d);
+        String lastTitle = null;
+        for (DeckFile d : fit) {
+            if (isStock(d) != precons) continue;
+            if (!want.isEmpty()) {
+                // the search looks at the deck's name and, for precons, its commander and its set
+                String hay = d.deck().name().toLowerCase(Locale.ROOT);
+                if (precons) hay += " " + String.join(" ", commandersOf(d.deck())).toLowerCase(Locale.ROOT) + " " + setTitle(d.path()).toLowerCase(Locale.ROOT)
+                        + " " + stockSet.getOrDefault(d.path(), "").toLowerCase(Locale.ROOT);
+                if (!hay.contains(want)) continue;
+            }
+            if (precons) {                                   // a title row above the first deck of each set
+                String title = setTitle(d.path());
+                if (!title.equals(lastTitle)) {
+                    Path mark = Path.of("#set", title.replaceAll("[^A-Za-z0-9 ]", "_"));
+                    headers.add(mark);
+                    out.add(new DeckFile(mark, new Deck(title, List.of(), List.of())));
+                    lastTitle = title;
+                }
+            }
+            out.add(d);
+        }
         return out;
     }
 
@@ -413,13 +509,37 @@ final class Menus {
         }
     }
 
+    private static final Color PIP_W = Color.valueOf("f3edd3"), PIP_U = Color.valueOf("4a90d9"), PIP_B = Color.valueOf("2e2a33"),
+            PIP_R = Color.valueOf("d9534a"), PIP_G = Color.valueOf("4caf6a"), PIP_NONE = Color.valueOf("8a909b");
+
     private interface RowDrawer { void row(int index, float x, float y, float w, float h); }
 
     private void deckRow(DeckFile d, boolean on, float x, float y, float rw, float rh, Runnable click) {
         float s = ui.s;
+        if (headers.contains(d.path())) {                    // the title of a set: not a deck, nothing to click
+            ui.line(ui.bold, d.deck().name(), x + 6 * s, y + rh - ui.bold.getCapHeight() - 12 * s, rw - 12 * s, TableApp.SELECT, Align.left);
+            ui.fill(x + 4 * s, y + rh - 3 * s, rw - 8 * s, 1 * s, TableApp.LINE);
+            return;
+        }
         boolean hot = ui.over(x, y, rw, rh);
         ui.rr(x, y, rw, rh, 6 * s, on ? TableApp.BUTTON_HOT : hot ? TableApp.BUTTON : TableApp.PANEL);
         if (on) ui.rr(x + 3 * s, y + 6 * s, 4 * s, rh - 12 * s, 2 * s, TableApp.SELECT);
+        if (isStock(d) && d.commander()) {                   // a Commander precon: its name, who leads it, and that commander's colours
+            String pips = identityOf(d.deck());
+            float dot = 13 * s, pipsW = Math.max(1, pips.length()) * (dot + 3 * s);
+            float px = x + rw - 12 * s - pipsW;
+            if (pips.isEmpty()) ui.ringed(px, y + (rh - dot) / 2f, dot, dot, dot / 2f, PIP_NONE, TableApp.DIM, 1 * s);
+            for (int i = 0; i < pips.length(); i++) {
+                Color c = switch (pips.charAt(i)) { case 'W' -> PIP_W; case 'U' -> PIP_U; case 'B' -> PIP_B; case 'R' -> PIP_R; default -> PIP_G; };
+                ui.ringed(px + i * (dot + 3 * s), y + (rh - dot) / 2f, dot, dot, dot / 2f, c, pips.charAt(i) == 'B' ? TableApp.DIM : null, 1 * s);
+            }
+            String leader = String.join(" + ", commandersOf(d.deck()));
+            float nameW = Math.min(new com.badlogic.gdx.graphics.g2d.GlyphLayout(on ? ui.bold : ui.normal, d.deck().name()).width + 8 * s, (px - x) * 0.55f);
+            ui.line(on ? ui.bold : ui.normal, d.deck().name(), x + 16 * s, y + (rh - ui.normal.getCapHeight()) / 2f - 2 * s, nameW, TableApp.LIGHT, Align.left);
+            ui.line(ui.small, leader, x + 24 * s + nameW, y + (rh - ui.small.getCapHeight()) / 2f - 2 * s, px - x - nameW - 36 * s, TableApp.DIM, Align.right);
+            ui.hoverCard(x, y, rw, rh, commandersOf(d.deck()).isEmpty() ? null : commandersOf(d.deck()).get(0), click);
+            return;
+        }
         String summary = (isStock(d) ? stockNote.get(d.path()) + " \u00b7 " : "") + d.summary();
         float sumW = new com.badlogic.gdx.graphics.g2d.GlyphLayout(ui.small, summary).width;
         ui.line(on ? ui.bold : ui.normal, d.deck().name(), x + 16 * s, y + (rh - ui.normal.getCapHeight()) / 2f - 2 * s, rw - sumW - 52 * s, TableApp.LIGHT, Align.left);

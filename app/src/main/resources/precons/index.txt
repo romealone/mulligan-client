@@ -1,0 +1,5 @@
+# Precons that come with the app itself, on top of the ones inside the rules engine.
+# One file name per line; the files sit next to this one. An app update brings whatever is
+# listed here, so a new precon reaches players through "Check for updates" as long as the
+# rules engine already knows its cards. Name files like the engine does, so the list can
+# sort them into their set:    Deck Title [SETCODE] [YEAR].dck

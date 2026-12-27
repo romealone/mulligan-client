@@ -57,8 +57,9 @@ public final class Main {
         @Override public Path decksDir() { return decksDir; }
         @Override public java.util.List<Path> stockDeckDirs() {
             Path quest = forgeDir.resolve("res").resolve("quest");
-            return java.util.List.of(quest.resolve("commanderprecons"), quest.resolve("precons"));
+            return java.util.List.of(dataDir.resolve("precons"), quest.resolve("commanderprecons"), quest.resolve("precons"));
         }
+        @Override public String colorIdentity(String cardName) { return ready ? ForgeCatalog.identity(cardName) : ""; }
         @Override public List<String> searchCards(String query, int limit) { return ready ? ForgeCatalog.search(query, limit) : List.of(); }
         @Override public View.CardInfo cardInfo(String name) { return ready ? ForgeCatalog.info(name) : null; }
         @Override public boolean knowsCard(String name) { return ready && ForgeCatalog.knows(name); }
@@ -171,6 +172,38 @@ public final class Main {
     private static final String[] BUILT_IN_DECKS = {"dandan.dck"};
 
     /**
+     * Precons that come with the app (see resources/precons/index.txt) are laid out in the data
+     * folder's "precons", which is made to match the list exactly each start: an update that adds
+     * or drops one is followed at once. Players never edit these; their own decks are elsewhere.
+     */
+    private static void installAppPrecons(Path dataDir) {
+        try {
+            java.util.Set<String> listed = new java.util.LinkedHashSet<>();
+            try (java.io.InputStream in = Main.class.getResourceAsStream("/precons/index.txt")) {
+                if (in != null) for (String l : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\\R")) {
+                    l = l.strip();
+                    if (!l.isEmpty() && !l.startsWith("#") && l.endsWith(".dck") && !l.contains("/") && !l.contains("\\")) listed.add(l);
+                }
+            }
+            Path dir = dataDir.resolve("precons");
+            if (java.nio.file.Files.isDirectory(dir)) {
+                try (java.util.stream.Stream<Path> old = java.nio.file.Files.list(dir)) {
+                    for (Path f : (Iterable<Path>) old::iterator) if (!listed.contains(f.getFileName().toString())) java.nio.file.Files.deleteIfExists(f);
+                }
+            }
+            for (String name : listed) {
+                try (java.io.InputStream in = Main.class.getResourceAsStream("/precons/" + name)) {
+                    if (in == null) continue;
+                    java.nio.file.Files.createDirectories(dir);
+                    java.nio.file.Files.copy(in, dir.resolve(name), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            System.out.println("Could not put the app's precons in place: " + e.getMessage());
+        }
+    }
+
+    /**
      * Puts each built-in deck into the decks folder once. A note in the data folder remembers
      * which have been offered, so a deck the player deletes or edits is never brought back or
      * overwritten.
@@ -207,6 +240,7 @@ public final class Main {
         Path dataDir = Path.of(args.length > 2 ? args[2] : "data");
         keepLog(dataDir);
         installBuiltInDecks(decksDir, dataDir);
+        installAppPrecons(dataDir);
         Services services = new Services(forgeDir, decksDir, dataDir);
         Thread loader = new Thread(services::load, "mulligan-loader");
         loader.setDaemon(true);
