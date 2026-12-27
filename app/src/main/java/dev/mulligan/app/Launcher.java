@@ -40,6 +40,41 @@ public final class Launcher {
         return set != null && !set.isBlank() ? Path.of(set) : Path.of(System.getProperty("user.home"), "Mulligan");
     }
 
+    /** When a build was made, read from the note inside a program file; 0 if it has none. */
+    static long builtAt(Path jar) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+            java.util.zip.ZipEntry note = zip.getEntry("mulligan-version.txt");
+            if (note == null) return 0;
+            java.util.Properties p = new java.util.Properties();
+            try (InputStream in = zip.getInputStream(note)) { p.load(in); }
+            return Long.parseLong(p.getProperty("built", "0").trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
+     * The app can update itself: the newer program file is kept in the Mulligan folder, in
+     * "update". If one is there and is newer than the file this was started from, it takes
+     * over from here (its own launcher runs, so it can also fetch a newer rules engine).
+     * An older one, left behind after a fresh download, is removed.
+     */
+    static boolean handOver(Path home, String[] args) throws Exception {
+        Path update = home.resolve("update").resolve("mulligan-app.jar");
+        if (!Files.isRegularFile(update)) return false;
+        Path self = Path.of(Launcher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        if (Files.isSameFile(self, update)) return false;
+        if (builtAt(update) <= builtAt(self)) { Files.deleteIfExists(update); return false; }
+        List<String> command = new ArrayList<>(List.of(java(false), "-Xmx256m", "-Dmulligan.home=" + home, "-cp", update.toString(), "dev.mulligan.app.Launcher"));
+        command.addAll(List.of(args));
+        System.out.println("Using the newer program file in " + update.getParent());
+        Process next = new ProcessBuilder(command).inheritIO().start();
+        if (System.getenv("MULLIGAN_SETUP_YES") != null) System.exit(next.waitFor());    // automated checks wait for the result
+        // Give it a moment: if the newer file cannot even start, fall back to this one.
+        if (next.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) && next.exitValue() != 0) { Files.deleteIfExists(update); return false; }
+        return true;
+    }
+
     static boolean engineReady(Path engine) {
         return Files.isRegularFile(engine.resolve(ENGINE_JAR)) && Files.isDirectory(engine.resolve("res").resolve("cardsfolder"))
                 && Files.isRegularFile(engine.resolve("mulligan-installed.txt"));
@@ -47,6 +82,7 @@ public final class Launcher {
 
     public static void main(String[] args) throws Exception {
         Path home = home();
+        if (handOver(home, args)) return;
         Path engine = home.resolve("engine");
         Files.createDirectories(home.resolve("data").resolve("logs"));
         boolean window = !java.awt.GraphicsEnvironment.isHeadless() && System.getenv("MULLIGAN_SETUP_YES") == null;
@@ -201,6 +237,8 @@ public final class Launcher {
         command.add("-Xmx" + System.getProperty("mulligan.memory", "4g"));
         command.add("-Dtinylog.level=warn");
         command.add("-Dfile.encoding=UTF-8");
+        command.add("-Dmulligan.launcher=1");          // tells the app it can update itself
+        command.add("-Dmulligan.home=" + home);
         command.add("-cp");
         // Mulligan's own classes first: its corrected copies of a few engine classes must win.
         command.add(self + java.io.File.pathSeparator + engine.resolve(ENGINE_JAR));

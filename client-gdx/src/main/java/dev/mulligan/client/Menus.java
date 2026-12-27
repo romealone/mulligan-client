@@ -474,6 +474,8 @@ final class Menus {
 
     // ---- settings ---------------------------------------------------------------------------------
 
+    private final Updates updates = new Updates();
+
     private void settings() {
         float s = ui.s, m = 28 * s;
         float y = header("Settings") + 14 * s;
@@ -489,6 +491,23 @@ final class Menus {
                 AI_PROFILE_LABELS, new int[]{0, 1, 2, 3, 4, 5}, aiProfile, v -> { aiProfile = v; applySettings(true); });
         y = choice(m, y, "Animations", "Short fades and flashes that show what just changed: cards arriving and leaving, damage, life totals, attacks. Off: everything changes at once.",
                 new String[]{"On", "Off"}, new int[]{1, 0}, animate ? 1 : 0, v -> { animate = v == 1; applySettings(true); });
+        // Updates: look, then fetch and start again.
+        ui.line(ui.bold, "Updates", m, y + 9 * s, 180 * s, TableApp.LIGHT, Align.left);
+        float ux = m + 190 * s;
+        Updates.State us = updates.state();
+        if (!Updates.possible()) {
+            ui.line(ui.small, "This copy was started from the project folder (" + Updates.runningWords() + "). Update it there, or use the download from GitHub, which can update itself.",
+                    ux, y + 10 * s, ui.w - ux - 30 * s, TableApp.DIM, Align.left);
+        } else {
+            if (us == Updates.State.AVAILABLE) ui.button(ux, y, 220 * s, 36 * s, "Update and restart", true, () -> updates.install(() -> {
+                try { Updates.startAgain(); com.badlogic.gdx.Gdx.app.postRunnable(() -> com.badlogic.gdx.Gdx.app.exit()); }
+                catch (Exception e) { notice = "Could not start again: " + e.getMessage(); }
+            }));
+            else ui.button(ux, y, 220 * s, 36 * s, us == Updates.State.CHECKING ? "Looking..." : us == Updates.State.DOWNLOADING ? "Downloading..." : "Check for updates", false, updates::check);
+            String say = updates.words().isEmpty() ? "You have " + Updates.runningWords() + ". Updating replaces only the program; decks, settings and pictures stay." : updates.words();
+            ui.line(ui.small, say, ux + 232 * s, y + 10 * s, ui.w - ux - 262 * s, us == Updates.State.FAILED ? TableApp.SELECT : TableApp.DIM, Align.left);
+        }
+        y += 50 * s;
         String problem = ui.cardImages == null ? "" : ui.cardImages.lastProblem();
         if (images && !problem.isEmpty()) ui.line(ui.small, "Last problem getting pictures: " + problem, m + 190 * s, y - 22 * s, ui.w - m - 220 * s, TableApp.SELECT, Align.left);
     }

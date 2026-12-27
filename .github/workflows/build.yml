@@ -64,6 +64,8 @@ jobs:
           run TriggerOrderCheck "$FORGE" /tmp/mulligan-data $T/hares-test.dck $T/lands-test.dck
           run FloatManaCheck "$FORGE" /tmp/mulligan-data $T/float-test.dck $T/lands-test.dck
           run StopsCheck "$FORGE" /tmp/mulligan-data $T/decks/green.dck $T/lands-test.dck
+          run CombatCheck elder "$FORGE" /tmp/mulligan-data $T/elder-test.dck $T/decks/red.dck
+          run CombatCheck all "$FORGE" /tmp/mulligan-data $T/ground-test.dck $T/lands-test.dck
 
       - uses: actions/upload-artifact@v4
         with:

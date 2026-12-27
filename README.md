@@ -48,7 +48,9 @@ The downloads are not signed, so the first start needs an extra step:
   by a space and the app dragged into the window.)
 
 Your decks, settings, logs and the rules engine live in the `Mulligan` folder in your home
-folder. **To update,** download the new file and replace the old one; that folder is kept.
+folder. **To update,** open Settings and press **Check for updates**: the app fetches the newest
+build and starts again (this works once the project is public on GitHub). Or download the
+new file and replace the old one; the `Mulligan` folder is kept either way.
 
 **From the source instead** (needs Java 17 or newer): run `setup` once, then `build-app`,
 then `play`. Decks and data are then in the project folder.
