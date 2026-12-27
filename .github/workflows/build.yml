@@ -66,6 +66,8 @@ jobs:
           run StopsCheck "$FORGE" /tmp/mulligan-data $T/decks/green.dck $T/lands-test.dck
           run CombatCheck elder "$FORGE" /tmp/mulligan-data $T/elder-test.dck $T/decks/red.dck
           run CombatCheck all "$FORGE" /tmp/mulligan-data $T/ground-test.dck $T/lands-test.dck
+          run LibraryTopCheck revealed "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/courser-test.dck
+          run LibraryTopCheck private "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/vizier-test.dck
 
       - uses: actions/upload-artifact@v4
         with:

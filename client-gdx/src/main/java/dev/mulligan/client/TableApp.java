@@ -97,7 +97,7 @@ public final class TableApp extends ApplicationAdapter {
 
     // per-frame draw queues
     private record Fill(float x, float y, float w, float h, Color c, float r) {}
-    private record Image(com.badlogic.gdx.graphics.Texture t, float x, float y, float w, float h, float alpha) {}
+    private record Image(com.badlogic.gdx.graphics.Texture t, float x, float y, float w, float h, float alpha, float part) {}
     private final List<Image> images = new ArrayList<>();
     /** Shapes that belong on top of pictures: badges and the like. */
     private final List<Fill> overFills = new ArrayList<>();
@@ -435,7 +435,12 @@ public final class TableApp extends ApplicationAdapter {
 
     /** A card picture, drawn over ordinary shapes and under text and {@link #rrOver} shapes. */
     void image(com.badlogic.gdx.graphics.Texture t, float x, float y, float iw, float ih, float alpha) {
-        images.add(new Image(t, x, y, iw, ih, alpha));
+        images.add(new Image(t, x, y, iw, ih, alpha, 1f));
+    }
+
+    /** Only the top part of a card picture (0 to 1 of its height): for the short tiles of graveyard and exile. */
+    void imageTop(com.badlogic.gdx.graphics.Texture t, float x, float y, float iw, float ih, float part) {
+        images.add(new Image(t, x, y, iw, ih, 1f, part));
     }
 
     /** A rounded shape drawn on top of pictures. */
@@ -517,7 +522,7 @@ public final class TableApp extends ApplicationAdapter {
             for (Image im : images) {
                 batch.setColor(1f, 1f, 1f, im.alpha());
                 // the camera has y pointing down, so the picture is flipped back
-                batch.draw(im.t(), im.x(), im.y(), im.w(), im.h(), 0, 0, im.t().getWidth(), im.t().getHeight(), false, true);
+                batch.draw(im.t(), im.x(), im.y(), im.w(), im.h(), 0, 0, im.t().getWidth(), Math.round(im.t().getHeight() * im.part()), false, true);
             }
             batch.setColor(Color.WHITE);
             batch.end();
@@ -879,7 +884,7 @@ public final class TableApp extends ApplicationAdapter {
             for (int i = 0; i < players.size(); i++) {
                 View.Player pl = players.get(i);
                 Map<String, Integer> pool = i == me ? Map.of("G", 2, "U", 1, "C", 3) : i == (me + 1) % players.size() ? Map.of("W", 1, "R", 12, "B", 1) : pl.manaPool();
-                players.set(i, new View.Player(pl.seat(), pl.life(), pl.handSize(), pl.librarySize(), pool, pl.counters(), pl.hand(), pl.graveyard(), pl.exile(), pl.command(), pl.battlefield(), pl.permanentCount(), pl.reserves()));
+                players.set(i, pl.withManaPool(pool));
             }
             View.Game g = u.game();
             return new TableUpdate(u.revision(), new View.Game(g.viewerSeat(), g.turn(), g.activeSeat(), g.prioritySeat(), g.phase(), players, g.stack(), g.autoPass()), u.prompt(), u.log(), u.finished(), u.result(), u.seatNames());
@@ -1388,19 +1393,19 @@ public final class TableApp extends ApplicationAdapter {
         }
         tx = stat(tx, ty, right, "Hand", String.valueOf(pl.handSize()), DIM, false, null);
         tx = stat(tx, ty, right, "Library", String.valueOf(pl.librarySize()), DIM, false, null);
-        if (tx + iz < right) { headstone(tx, iy, iz, DIM); tx += iz + 5 * s; }
-        tx = stat(tx, ty, right, "Graveyard", String.valueOf(pl.graveyard().size()), DIM, false,
-                pl.graveyard().isEmpty() ? null : () -> openPile(who + ": graveyard", pl.graveyard()));
-        tx = stat(tx, ty, right, "Exile", String.valueOf(pl.exile().size()), DIM, false,
-                pl.exile().isEmpty() ? null : () -> openPile(who + ": exile", pl.exile()));
-        if (!pl.command().isEmpty()) tx = stat(tx, ty, right, "Command zone", String.valueOf(pl.command().size()), DIM, false,
-                () -> openPile(who + ": command zone", pl.command()));
         if (pl.permanentCount() > 12) stat(tx, ty, right, "Permanents", String.valueOf(pl.permanentCount()), DIM, false,
                 () -> openBoard(who + ": battlefield", pl.battlefield()));
 
-        flow(link, p, landRow, cx, landY, cw, landH, top ? +1 : -1);
-        if (mid) flow(link, p, midRow, cx, midY, cw, midH, top ? +1 : -1);
-        flow(link, p, mainRow, cx, otherY, cw, otherH, top ? +1 : -1);
+        // The zone column: commander, library, graveyard, exile, down the left side of the player's area.
+        float colTop = top ? y + info + pad : y + pad, gap = 6 * s;
+        float tileH = (inner - 3 * gap) / 2.92f, tileW = tileH * 0.715f;
+        if (tileW > zw * 0.15f) { tileW = zw * 0.15f; tileH = tileW / 0.715f; }
+        zoneColumn(pl, who, cx, colTop, tileW, tileH, gap);
+        float bx = cx + tileW + pad + 4 * s, bw = cw - tileW - pad - 4 * s;
+
+        flow(link, p, landRow, bx, landY, bw, landH, top ? +1 : -1);
+        if (mid) flow(link, p, midRow, bx, midY, bw, midH, top ? +1 : -1);
+        flow(link, p, mainRow, bx, otherY, bw, otherH, top ? +1 : -1);
 
         // Tokens past the table's object limit: one pill per kind, not objects on the board.
         float ry = otherY + otherH - 24 * s;
@@ -1414,6 +1419,107 @@ public final class TableApp extends ApplicationAdapter {
             ry -= 26 * s;
         }
         flush();
+    }
+
+    static final Color GOLD = Color.valueOf("f2c14e"), SHOWN = Color.valueOf("2fb5a8"), CARD_BACK = Color.valueOf("3a3f4a"), BACK_EDGE = Color.valueOf("5a6170");
+
+    /**
+     * A player's commander, library, graveyard and exile as tiles, top to bottom. Pointing at a
+     * tile shows its card large; clicking graveyard, exile or a commander opens the whole list.
+     */
+    private void zoneColumn(View.Player pl, String who, float x, float y, float tw, float th, float gap) {
+        float shortH = th * 0.46f;
+        List<View.Commander> commanders = pl.commanders();
+        if (!commanders.isEmpty()) {
+            int n = Math.min(commanders.size(), 2);
+            float each = (tw - (n - 1) * 3 * s) / n;
+            for (int i = 0; i < n; i++) {
+                View.Commander c = commanders.get(i);
+                boolean home = c.zone().equals("Command");
+                String tag = home ? "Cast " + c.casts() + "\u00d7" : switch (c.zone()) {
+                    case "Battlefield" -> "In play";
+                    case "Graveyard" -> "Grave";
+                    case "" -> "Away";
+                    default -> c.zone();
+                };
+                float tx = x + i * (each + 3 * s);
+                tile(tx, y, each, th, c.cardKey(), c.name(), GOLD, !home, n > 1 && !home ? null : tag, GOLD, INK, 1f,
+                        () -> openPile(who + ": command zone", pl.command()));
+                if (home && c.casts() > 0) cornerPill(tx, y, each, "+" + (2 * c.casts()), GOLD, INK);
+            }
+            y += th + gap;
+        }
+        // The library: face down with its count, or its top card face up when the rules show it to this player.
+        rr(x + 5 * s, y + 5 * s, tw, th, 5 * s, LINE);
+        rr(x + 2.5f * s, y + 2.5f * s, tw, th, 5 * s, BUTTON_OFF);
+        if (!pl.libraryTop().isEmpty()) {
+            View.Card topCard = pl.libraryTop().get(0);
+            tile(x, y, tw, th, topCard.cardKey(), topCard.name(), SHOWN, false, pl.libraryTopPublic() ? "Revealed" : "Only you", SHOWN, INK, 1f, null);
+            cornerPill(x, y, tw, String.valueOf(pl.librarySize()), INK, LIGHT);
+        } else {
+            ringed(x, y, tw, th, 5 * s, CARD_BACK, BACK_EDGE, 2 * s);
+            ringed(x + tw * 0.2f, y + th * 0.2f, tw * 0.6f, th * 0.6f, tw * 0.12f, CARD_BACK, BACK_EDGE, 1.5f * s);
+            tagPill(x, y, tw, th, pl.librarySize() + (pl.librarySize() == 1 ? " card" : " cards"), INK, LIGHT);
+        }
+        y += th + gap + 3 * s;
+        pileTile(x, y, tw, shortH, pl.graveyard(), "Graveyard", "Grave", who + ": graveyard");
+        y += shortH + gap;
+        pileTile(x, y, tw, shortH, pl.exile(), "Exile", "Exile", who + ": exile");
+    }
+
+    /** Graveyard or exile: the top card and how many there are, or a faint outline when empty. */
+    private void pileTile(float x, float y, float tw, float th, List<View.Card> cards, String word, String shortWord, String title) {
+        if (cards.isEmpty()) {
+            ringed(x, y, tw, th, 5 * s, PANEL, LINE, 1 * s);
+            line(small, word, x, y + (th - small.getLineHeight()) / 2f, tw, DIM, Align.center);
+            return;
+        }
+        View.Card topCard = cards.get(cards.size() - 1);
+        tile(x, y, tw, th, topCard.faceDown() ? null : topCard.cardKey(), topCard.faceDown() ? "(face down)" : topCard.name(), null, false,
+                shortWord + " " + cards.size(), INK, LIGHT, 0.46f, () -> openPile(title, cards));
+    }
+
+    /**
+     * One card-shaped tile. {@code away}: only an outline with the name, for a commander that is
+     * somewhere else. {@code part}: how much of the picture's height to show (short tiles show the top).
+     */
+    private void tile(float x, float y, float tw, float th, String cardKey, String name, Color ring, boolean away,
+                      String tag, Color tagFill, Color tagInk, float part, Runnable click) {
+        View.CardInfo ci = cardKey == null ? null : cardResolver.apply(cardKey);
+        boolean hot = over(x, y, tw, th);
+        Color edge = hot ? LIGHT : ring;
+        if (away) {
+            ringed(x, y, tw, th, 5 * s, wash(tint(ci), 0.2f), edge, 2 * s);
+            wrap(small, name, x + 4 * s, y + 4 * s, tw - 8 * s, th - small.getLineHeight() - 12 * s, LIGHT);
+        } else {
+            ringed(x, y, tw, th, 5 * s, cardKey == null ? CARD_BACK : tint(ci), edge, edge == null ? 0 : 2.5f * s);
+            com.badlogic.gdx.graphics.Texture pic = cardKey == null ? null : cardImages.get(cardKey, CardImages.Size.SMALL);
+            if (pic != null) {
+                float in = edge == null ? 0 : 2.5f * s;
+                if (part < 1f) imageTop(pic, x + in, y + in, tw - 2 * in, th - 2 * in, Math.min(1f, (th - 2 * in) / ((tw - 2 * in) / 0.715f)));
+                else image(pic, x + in, y + in, tw - 2 * in, th - 2 * in, 1f);
+            } else {
+                wrap(smallBold, name, x + 4 * s, y + 3 * s, tw - 8 * s, part < 1f ? smallBold.getLineHeight() * 1.1f : th - small.getLineHeight() - 12 * s, cardKey == null ? LIGHT : INK);
+            }
+        }
+        if (tag != null) tagPill(x, y, tw, th, tag, tagFill, tagInk);
+        hits.add(new Hit(x, y, tw, th, click, cardKey, null));
+    }
+
+    /** A small label along the bottom edge of a tile. */
+    private void tagPill(float x, float y, float tw, float th, String text, Color fill, Color ink) {
+        float ph = small.getLineHeight() + 2 * s;
+        float pw = Math.min(tw - 4 * s, new GlyphLayout(small, text).width + 10 * s);
+        rrOver(x + (tw - pw) / 2f, y + th - ph - 3 * s, pw, ph, ph / 2f, fill);
+        line(small, text, x + (tw - pw) / 2f, y + th - ph - 2 * s, pw, ink, Align.center);
+    }
+
+    /** A small label in the top right corner of a tile: a count, or a commander's extra cost. */
+    private void cornerPill(float x, float y, float tw, String text, Color fill, Color ink) {
+        float ph = small.getLineHeight() + 2 * s;
+        float pw = new GlyphLayout(small, text).width + 10 * s;
+        rrOver(x + tw - pw - 2 * s, y + 2 * s, pw, ph, ph / 2f, fill);
+        line(small, text, x + tw - pw - 2 * s, y + 3 * s, pw, ink, Align.center);
     }
 
     /**
