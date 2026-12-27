@@ -448,7 +448,7 @@ final class Menus {
         y += bh + gap;
         y = item(x, y, bw, bh, gap, "Decks", "build, import, edit", () -> open(Screen.DECKS));
         float half = (bw - gap) / 2f;
-        ui.button(x, y, half, bh, "Settings", false, () -> open(Screen.SETTINGS));
+        ui.button(x, y, half, bh, updates.state() == Updates.State.AVAILABLE ? "Settings  \u00b7  update ready" : "Settings", false, () -> open(Screen.SETTINGS));
         ui.button(x + half + gap, y, half, bh, "How to play", false, () -> open(Screen.HELP));
         y += bh + gap;
         ui.button(x, y, half, bh, "Open decks folder", false, this::openFolder);
@@ -475,6 +475,9 @@ final class Menus {
     // ---- settings ---------------------------------------------------------------------------------
 
     private final Updates updates = new Updates();
+    {
+        if (Updates.possible()) updates.check();        // once, as the app starts
+    }
 
     private void settings() {
         float s = ui.s, m = 28 * s;
@@ -499,15 +502,23 @@ final class Menus {
             ui.line(ui.small, "This copy was started from the project folder (" + Updates.runningWords() + "). Update it there, or use the download from GitHub, which can update itself.",
                     ux, y + 10 * s, ui.w - ux - 30 * s, TableApp.DIM, Align.left);
         } else {
-            if (us == Updates.State.AVAILABLE) ui.button(ux, y, 220 * s, 36 * s, "Update and restart", true, () -> updates.install(() -> {
+            float bw = 400 * s;
+            Runnable install = () -> updates.install(() -> {
                 try { Updates.startAgain(); com.badlogic.gdx.Gdx.app.postRunnable(() -> com.badlogic.gdx.Gdx.app.exit()); }
                 catch (Exception e) { notice = "Could not start again: " + e.getMessage(); }
-            }));
-            else ui.button(ux, y, 220 * s, 36 * s, us == Updates.State.CHECKING ? "Looking..." : us == Updates.State.DOWNLOADING ? "Downloading..." : "Check for updates", false, updates::check);
-            String say = updates.words().isEmpty() ? "You have " + Updates.runningWords() + ". Updating replaces only the program; decks, settings and pictures stay." : updates.words();
-            ui.line(ui.small, say, ux + 232 * s, y + 10 * s, ui.w - ux - 262 * s, us == Updates.State.FAILED ? TableApp.SELECT : TableApp.DIM, Align.left);
+            });
+            switch (us) {
+                case AVAILABLE -> ui.button(ux, y, bw, 36 * s, "Download the newest update and restart", false, install, true);
+                case CURRENT -> ui.button(ux, y, bw, 36 * s, "You have the newest version", false, null);      // greyed: nothing to do
+                case CHECKING -> ui.button(ux, y, bw, 36 * s, "Checking for updates...", false, null);
+                case DOWNLOADING -> ui.button(ux, y, bw, 36 * s, "Downloading the update...", false, null);
+                default -> ui.button(ux, y, bw, 36 * s, "Check for updates", false, updates::check);            // not checked yet, or it failed: try again
+            }
+            String say = us == Updates.State.CURRENT ? Updates.runningWords()
+                    : updates.words().isEmpty() ? "You have " + Updates.runningWords() + "." : updates.words();
+            ui.wrap(ui.small, say, ux + bw + 12 * s, y + 3 * s, ui.w - ux - bw - 42 * s, 34 * s, us == Updates.State.FAILED ? TableApp.SELECT : TableApp.DIM);
         }
-        y += 50 * s;
+        y += 66 * s;
         String problem = ui.cardImages == null ? "" : ui.cardImages.lastProblem();
         if (images && !problem.isEmpty()) ui.line(ui.small, "Last problem getting pictures: " + problem, m + 190 * s, y - 22 * s, ui.w - m - 220 * s, TableApp.SELECT, Align.left);
     }

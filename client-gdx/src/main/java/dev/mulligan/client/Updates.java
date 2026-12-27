@@ -76,10 +76,10 @@ final class Updates {
             if (assets != null) for (com.badlogic.gdx.utils.JsonValue a = assets.child; a != null; a = a.next)
                 if (FILE.equals(a.getString("name", ""))) found = a.getString("browser_download_url", null);
             if (found == null || newest.isEmpty()) { fail("The newest build has no program file yet. Try again in a few minutes."); return; }
-            if (newest.equals(running().getProperty("commit", ""))) { state = State.CURRENT; words = "You have the newest build (" + runningWords() + ")."; return; }
+            if (newest.equals(running().getProperty("commit", ""))) { state = State.CURRENT; words = "You have the newest version (" + runningWords() + ")."; return; }
             address = found;
             state = State.AVAILABLE;
-            words = "A newer build is ready: " + newest.substring(0, 7) + ". You have " + runningWords() + ".";
+            words = "Newer version " + newest.substring(0, 7) + " is ready. You have " + runningWords() + ".";
         });
     }
 
