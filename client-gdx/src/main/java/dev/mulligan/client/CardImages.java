@@ -49,7 +49,11 @@ final class CardImages {
     static final float ASPECT = 488f / 680f;
 
     private static final String USER_AGENT = "Mulligan/0.1 (unofficial fan project; card images on demand)";
-    private static final long PAUSE_MILLIS = 150;        // Scryfall asks for 50 to 100 ms between requests
+    private static final long PAUSE_MILLIS = 150;        // Scryfall asks for 50 to 100 ms between requests to its lookup service
+    /** How many cards one lookup may ask about (Scryfall's limit for /cards/collection). */
+    private static final int BATCH = 75;
+    /** Picture files fetched at the same time. The file servers have no stated limit; this stays modest on purpose. */
+    private static final int DOWNLOADS = 4;
 
     private final Path dir;
     private final String base;
@@ -60,9 +64,16 @@ final class CardImages {
     private final Map<Key, byte[]> ready = new ConcurrentHashMap<>();                    // downloaded or read, not yet a texture
     private final Set<Key> pending = ConcurrentHashMap.newKeySet();
     private final Map<Key, Long> failed = new ConcurrentHashMap<>();
-    private final LinkedBlockingDeque<Key> queue = new LinkedBlockingDeque<>();
+    // Three lines of work, so that nothing waits behind something slower than itself:
+    private final LinkedBlockingDeque<Key> diskQueue = new LinkedBlockingDeque<>();     // pictures already on this computer
+    private final LinkedBlockingDeque<Key> queue = new LinkedBlockingDeque<>();         // pictures whose address must be asked for
+    private final LinkedBlockingDeque<Key> fetchQueue = new LinkedBlockingDeque<>();    // pictures whose address is known
+    private final Map<Key, String> addressOf = new ConcurrentHashMap<>();
+    /** Card name in lower case to its picture addresses by size, as Scryfall last told us. */
+    private final Map<String, Map<String, String>> addresses = new ConcurrentHashMap<>();
     private volatile String lastProblem = "";
-    private Thread worker;
+    private boolean started;
+    private volatile boolean batchLookup = true;        // switched off for the session if the batched lookup does not answer
 
     CardImages(Path dir, boolean enabled) {
         this.dir = dir;
@@ -94,14 +105,13 @@ final class CardImages {
                 if (ready.containsKey(key) || failed.containsKey(key)) continue;
                 if (toDiskOnly && Files.isRegularFile(dir.resolve(fileName(key)))) continue;
                 if (pending.add(key)) {
-                    if (toDiskOnly) { diskOnly.add(key); queue.addLast(key); }     // whole decks, in the background, at the back
-                    else queue.addFirst(key);                                       // a game is waiting for these
-                } else if (!toDiskOnly && queue.remove(key)) {
-                    queue.addFirst(key);                                            // already waiting at the back: bring it forward
+                    if (toDiskOnly) { diskOnly.add(key); enqueue(key, false); }    // whole decks, in the background, at the back
+                    else enqueue(key, true);                                        // a game is waiting for these
+                } else if (!toDiskOnly) {
+                    bringForward(key);                                              // already waiting at the back
                 }
             }
         }
-        if (!queue.isEmpty()) startWorker();
     }
 
     /** True once the small picture is ready to draw, or known to be unobtainable. Render thread only. */
@@ -114,7 +124,7 @@ final class CardImages {
     /** Pictures still waiting to be fetched or read. */
     int waiting() { return pending.size(); }
 
-    void setEnabled(boolean on) { enabled = on; if (!on) queue.clear(); }
+    void setEnabled(boolean on) { enabled = on; if (!on) { pending.removeAll(queue); pending.removeAll(fetchQueue); queue.clear(); fetchQueue.clear(); } }
 
     boolean enabled() { return enabled; }
 
@@ -149,10 +159,9 @@ final class CardImages {
         Long failedAt = failed.get(key);
         if (failedAt != null && System.currentTimeMillis() - failedAt < 5 * 60_000) return null;
         if (pending.add(key)) {
-            queue.addFirst(key);                                   // anything on screen goes ahead of background fetching
-            startWorker();
-        } else if (diskOnly.remove(key) && queue.remove(key)) {
-            queue.addFirst(key);                                   // it was waiting as background work: it is wanted now
+            enqueue(key, true);                                    // anything on screen goes ahead of background fetching
+        } else if (diskOnly.remove(key)) {
+            bringForward(key);                                     // it was waiting as background work: it is wanted now
         }
         return null;
     }
@@ -186,47 +195,205 @@ final class CardImages {
         return sb + "." + key.size().version + ".jpg";
     }
 
-    private synchronized void startWorker() {
-        if (worker != null && worker.isAlive()) return;
-        worker = new Thread(this::work, "mulligan-card-images");
-        worker.setDaemon(true);
-        worker.start();
+    private void enqueue(Key key, boolean front) {
+        LinkedBlockingDeque<Key> line = Files.isRegularFile(dir.resolve(fileName(key))) ? diskQueue : queue;
+        if (front) line.addFirst(key); else line.addLast(key);
+        startWorkers();
     }
 
-    private void work() {
+    private void bringForward(Key key) {
+        if (queue.remove(key)) queue.addFirst(key);
+        else if (fetchQueue.remove(key)) fetchQueue.addFirst(key);
+        else if (diskQueue.remove(key)) diskQueue.addFirst(key);
+    }
+
+    private synchronized void startWorkers() {
+        if (started) return;
+        started = true;
         HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(10)).build();
+        start("mulligan-pictures-disk", this::readFromDisk);
+        start("mulligan-pictures-lookup", () -> lookUp(http));
+        for (int i = 1; i <= DOWNLOADS; i++) start("mulligan-pictures-fetch-" + i, () -> download(http));
+    }
+
+    private static void start(String name, Runnable work) {
+        Thread t = new Thread(work, name);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Hands a fetched or read picture over, or notes that it could not be had. */
+    private void finish(Key key, byte[] bytes, boolean save) {
+        try {
+            if (bytes == null) { failed.put(key, System.currentTimeMillis()); diskOnly.remove(key); return; }
+            if (save) {
+                Files.createDirectories(dir);
+                Files.write(dir.resolve(fileName(key)), bytes);
+            }
+            if (!diskOnly.remove(key)) ready.put(key, bytes);
+            if (Gdx.graphics != null) Gdx.graphics.requestRendering();
+        } catch (Exception e) {
+            problem(key, e);
+        } finally {
+            pending.remove(key);
+        }
+    }
+
+    private void problem(Key key, Exception e) {
+        failed.put(key, System.currentTimeMillis());
+        pending.remove(key);
+        lastProblem = "Could not get pictures: " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : " " + e.getMessage());
+        long now = System.currentTimeMillis();
+        if (now - problemPrinted > 30_000) {              // into the run's log, but not once per picture
+            problemPrinted = now;
+            System.out.println("Pictures: " + lastProblem + " (" + key.name() + ")");
+        }
+    }
+    private volatile long problemPrinted;
+
+    /** Pictures that are already on this computer: read at once, never behind a download. */
+    private void readFromDisk() {
         while (true) {
             Key key;
-            try { key = queue.take(); } catch (InterruptedException e) { return; }
+            try { key = diskQueue.take(); } catch (InterruptedException e) { return; }
             try {
-                if (!enabled) continue;
                 Path file = dir.resolve(fileName(key));
-                byte[] bytes;
-                if (Files.isRegularFile(file) && diskOnly.contains(key)) { diskOnly.remove(key); continue; }   // already cached
-                if (Files.isRegularFile(file)) {
-                    bytes = Files.readAllBytes(file);
-                    if (key.name().startsWith("token:") && Files.exists(dir.resolve(fileName(key) + ".copy"))) copies.add(key.name());
-                } else {
-                    if (key.name().startsWith("token:")) bytes = fetchToken(http, key);
-                    else {
-                        bytes = fetch(http, key, "exact");
-                        if (bytes == null) bytes = fetch(http, key, "fuzzy");  // one face of a two-faced card, small spelling differences
-                    }
+                if (diskOnly.contains(key)) { diskOnly.remove(key); pending.remove(key); continue; }    // only had to be there
+                byte[] bytes = Files.readAllBytes(file);
+                if (key.name().startsWith("token:") && Files.exists(dir.resolve(fileName(key) + ".copy"))) copies.add(key.name());
+                finish(key, bytes, false);
+            } catch (Exception e) {
+                queue.addFirst(key);                       // unreadable: fetch it again
+            }
+        }
+    }
+
+    /**
+     * Finds out where pictures are. Only this line talks to Scryfall's lookup service: one
+     * question at a time with a pause after each, and up to 75 cards per question.
+     */
+    private void lookUp(HttpClient http) {
+        while (true) {
+            Key first;
+            try { first = queue.take(); } catch (InterruptedException e) { return; }
+            java.util.List<Key> batch = new java.util.ArrayList<>();
+            int handled = 0;
+            try {
+                if (!enabled) { pending.remove(first); continue; }
+                if (first.name().startsWith("token:")) {
+                    finish(first, fetchToken(http, first), true);
                     Thread.sleep(PAUSE_MILLIS);
-                    if (bytes == null) { failed.put(key, System.currentTimeMillis()); continue; }
-                    Files.createDirectories(dir);
-                    Files.write(file, bytes);
+                    continue;
                 }
-                if (!diskOnly.remove(key)) ready.put(key, bytes);
-                if (Gdx.graphics != null) Gdx.graphics.requestRendering();
+                // Everything else that is waiting and fits goes into the same question.
+                java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+                batch.add(first);
+                names.add(first.name());
+                for (Key k : queue) {
+                    if (k.name().startsWith("token:")) continue;
+                    if (names.size() >= BATCH && !names.contains(k.name())) continue;
+                    names.add(k.name());
+                    batch.add(k);
+                }
+                queue.removeAll(batch.subList(1, batch.size()));
+
+                java.util.List<String> unknown = new java.util.ArrayList<>();
+                for (String n : names) if (!addresses.containsKey(n.toLowerCase(java.util.Locale.ROOT))) unknown.add(n);
+                if (batchLookup && !unknown.isEmpty()) {
+                    askForMany(http, unknown);
+                    Thread.sleep(PAUSE_MILLIS);
+                }
+                for (Key k : batch) {
+                    handled++;
+                    Map<String, String> known = addresses.get(k.name().toLowerCase(java.util.Locale.ROOT));
+                    String address = known == null ? null : known.get(k.size().version);
+                    if (address != null) {
+                        addressOf.put(k, address);
+                        if (diskOnly.contains(k)) fetchQueue.addLast(k); else fetchQueue.addFirst(k);
+                    } else {
+                        // Not found by its exact name (one face of a two-faced card, a spelling difference): ask the forgiving way.
+                        byte[] bytes = fetch(http, k, "exact");
+                        if (bytes == null) { Thread.sleep(PAUSE_MILLIS); bytes = fetch(http, k, "fuzzy"); }
+                        finish(k, bytes, true);
+                        Thread.sleep(PAUSE_MILLIS);
+                    }
+                }
             } catch (InterruptedException e) {
                 return;
             } catch (Exception e) {
-                failed.put(key, System.currentTimeMillis());
-                lastProblem = "Could not get pictures: " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : " " + e.getMessage());
-            } finally {
-                pending.remove(key);
+                if (batch.isEmpty()) problem(first, e);
+                for (int i = Math.max(0, handled - 1); i < batch.size(); i++) problem(batch.get(i), e);   // nobody is left waiting for ever
+            }
+        }
+    }
+
+    /** One question to Scryfall about many cards. Fills {@link #addresses} with what it learns. */
+    private void askForMany(HttpClient http, java.util.List<String> names) throws Exception {
+        StringBuilder body = new StringBuilder("{\"identifiers\":[");
+        for (int i = 0; i < names.size(); i++) {
+            if (i > 0) body.append(',');
+            body.append("{\"name\":\"").append(names.get(i).replace("\\", "\\\\").replace("\"", "\\\"")).append("\"}");
+        }
+        body.append("]}");
+        HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/cards/collection")).timeout(Duration.ofSeconds(30))
+                .header("User-Agent", USER_AGENT).header("Accept", "application/json").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
+        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (res.statusCode() == 429) { lastProblem = "Scryfall asked us to slow down."; Thread.sleep(5000); return; }
+        if (res.statusCode() != 200) { batchLookup = false; return; }        // not available: one card at a time from here on
+        learn(res.body(), names, addresses);
+    }
+
+    /** Reads Scryfall's answer about many cards and notes the picture addresses of those that were asked for by name. */
+    static void learn(String json, java.util.List<String> asked, Map<String, Map<String, String>> into) {
+        com.badlogic.gdx.utils.JsonValue data = new com.badlogic.gdx.utils.JsonReader().parse(json).get("data");
+        if (data == null) return;
+        for (com.badlogic.gdx.utils.JsonValue card = data.child; card != null; card = card.next) {
+            String cardName = card.getString("name", "");
+            com.badlogic.gdx.utils.JsonValue faces = card.get("card_faces");
+            for (String want : asked) {
+                String lower = want.toLowerCase(java.util.Locale.ROOT);
+                if (into.containsKey(lower)) continue;
+                com.badlogic.gdx.utils.JsonValue pictures = null;
+                if (faces != null) {
+                    for (com.badlogic.gdx.utils.JsonValue face = faces.child; face != null; face = face.next)
+                        if (want.equalsIgnoreCase(face.getString("name", "")) && face.get("image_uris") != null) pictures = face.get("image_uris");
+                }
+                boolean whole = want.equalsIgnoreCase(cardName);
+                if (pictures == null && !whole) continue;                     // this card is not the one asked for
+                if (pictures == null) pictures = card.get("image_uris");
+                if (pictures == null && faces != null && faces.child != null) pictures = faces.child.get("image_uris");
+                if (pictures == null) continue;
+                Map<String, String> bySize = new java.util.HashMap<>();
+                for (com.badlogic.gdx.utils.JsonValue p = pictures.child; p != null; p = p.next) if (p.isString()) bySize.put(p.name, p.asString());
+                into.put(lower, bySize);
+            }
+        }
+    }
+
+    /** Fetches picture files whose address is known, a few at a time. */
+    private void download(HttpClient http) {
+        while (true) {
+            Key key;
+            try { key = fetchQueue.take(); } catch (InterruptedException e) { return; }
+            try {
+                String address = addressOf.remove(key);
+                if (!enabled || address == null) { pending.remove(key); continue; }
+                HttpRequest req = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20))
+                        .header("User-Agent", USER_AGENT).header("Accept", "image/jpeg, image/*;q=0.9, */*;q=0.5").GET().build();
+                HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+                if (res.statusCode() == 429 || res.statusCode() == 503) {    // asked to ease off: wait, and let this one be asked for again later
+                    lastProblem = "The picture server asked us to slow down.";
+                    Thread.sleep(3000);
+                    finish(key, null, false);
+                    continue;
+                }
+                finish(key, res.statusCode() == 200 && res.body().length >= 500 ? res.body() : null, true);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                problem(key, e);
             }
         }
     }
