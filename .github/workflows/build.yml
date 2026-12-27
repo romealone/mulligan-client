@@ -122,6 +122,9 @@ jobs:
   publish:
     name: Publish
     needs: [app, package]
+    # Publishes what was built even if one computer's download could not be made (GitHub's Mac
+    # machines are sometimes all busy); that one file then stays at its previous build.
+    if: ${{ always() && needs.app.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
