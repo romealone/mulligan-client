@@ -60,14 +60,38 @@ public final class Launcher {
      * An older one, left behind after a fresh download, is removed.
      */
     static boolean handOver(Path home, String[] args) throws Exception {
-        Path update = home.resolve("update").resolve("mulligan-app.jar");
-        if (!Files.isRegularFile(update)) return false;
+        Path dir = home.resolve("update");
+        if (!Files.isDirectory(dir)) return false;
         Path self = Path.of(Launcher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        if (Files.isSameFile(self, update)) return false;
-        if (builtAt(update) <= builtAt(self)) { Files.deleteIfExists(update); return false; }
+        long mine = builtAt(self);
+        boolean packaged = !dir.toAbsolutePath().normalize().equals(self.toAbsolutePath().normalize().getParent());
+        // Updates are saved under a name of their own each ("mulligan-app-<when built>.jar"), because
+        // a file the game is running from cannot be replaced on Windows. "mulligan-app.jar" is the
+        // name older copies of the app saved every update under, and the only one they look for.
+        Path update = null;
+        long newest = mine;
+        List<Path> all = new ArrayList<>();
+        try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (!name.startsWith("mulligan-app") || !name.endsWith(".jar") || !Files.isRegularFile(f)) continue;
+                if (Files.isSameFile(self, f)) continue;
+                all.add(f);
+                long built = builtAt(f);
+                if (built > newest) { update = f; newest = built; }
+            }
+        }
+        // Every other file is cleared away where that is possible; one still in use is left for next
+        // time. A copy started from an update keeps "mulligan-app.jar": an older app outside this
+        // folder may still start through it.
+        for (Path f : all) {
+            if (f.equals(update) || (!packaged && f.getFileName().toString().equals("mulligan-app.jar"))) continue;
+            try { Files.deleteIfExists(f); } catch (IOException e) { /* in use */ }
+        }
+        if (update == null) return false;
         List<String> command = new ArrayList<>(List.of(java(false), "-Xmx256m", "-Dmulligan.home=" + home, "-cp", update.toString(), "dev.mulligan.app.Launcher"));
         command.addAll(List.of(args));
-        System.out.println("Using the newer program file in " + update.getParent());
+        System.out.println("Using the newer program file " + update);
         Process next = new ProcessBuilder(command).inheritIO().start();
         if (System.getenv("MULLIGAN_SETUP_YES") != null) System.exit(next.waitFor());    // automated checks wait for the result
         // Give it a moment: if the newer file cannot even start, fall back to this one.

@@ -103,18 +103,33 @@ final class Updates {
                     fail("The downloaded file is not a Mulligan program file."); return;
                 }
             }
-            Files.move(part, dir.resolve(FILE), StandardCopyOption.REPLACE_EXISTING);
+            // Each update gets a file name of its own. The game may be running from the last one, and
+            // Windows does not let a file in use be replaced ("The process cannot access the file").
+            // The launcher picks the newest file in this folder and clears out the older ones.
+            String stamp;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(part.toFile()); InputStream in = zip.getInputStream(zip.getEntry("mulligan-version.txt"))) {
+                java.util.Properties p = new java.util.Properties();
+                p.load(in);
+                stamp = p.getProperty("built", "").trim().replaceAll("[^0-9]", "");
+            }
+            if (stamp.isEmpty()) stamp = String.valueOf(System.currentTimeMillis() / 1000);
+            Path target = dir.resolve("mulligan-app-" + stamp + ".jar");
+            Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+            downloaded = target;
             words = "Starting again...";
             restart.run();
         });
     }
+
+    /** The program file the last update was saved as. */
+    private static volatile Path downloaded;
 
     /** Starts the app again through the launcher inside the freshly downloaded file. */
     static void startAgain() throws Exception {
         Path home = Path.of(System.getProperty("mulligan.home"));
         boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
         String java = Path.of(System.getProperty("java.home"), "bin", windows ? "javaw.exe" : "java").toString();
-        new ProcessBuilder(java, "-Xmx256m", "-Dmulligan.home=" + home, "-cp", home.resolve("update").resolve(FILE).toString(), "dev.mulligan.app.Launcher")
+        new ProcessBuilder(java, "-Xmx256m", "-Dmulligan.home=" + home, "-cp", (downloaded != null ? downloaded : home.resolve("update").resolve(FILE)).toString(), "dev.mulligan.app.Launcher")
                 .directory(home.toFile()).redirectErrorStream(true)
                 .redirectOutput(home.resolve("data").resolve("logs").resolve("restart.log").toFile()).start();
     }
