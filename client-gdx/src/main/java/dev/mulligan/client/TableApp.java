@@ -1682,7 +1682,7 @@ public final class TableApp extends ApplicationAdapter {
         rr(x + 2.5f * s, y + 2.5f * s, tw, th, 5 * s, BUTTON_OFF);
         if (!pl.libraryTop().isEmpty()) {
             View.Card topCard = pl.libraryTop().get(0);
-            tile(x, y, tw, th, topCard.cardKey(), topCard.name(), SHOWN, false, pl.libraryTopPublic() ? "Revealed" : "Only you", SHOWN, INK, 1f, null);
+            tile(x, y, tw, th, topCard.cardKey(), topCard.name(), SHOWN, false, libraryTopTag(pl), SHOWN, INK, 1f, null);
             cornerPill(x, y, tw, String.valueOf(pl.librarySize()), INK, LIGHT);
         } else {
             ringed(x, y, tw, th, 5 * s, CARD_BACK, BACK_EDGE, 2 * s);
@@ -1693,6 +1693,18 @@ public final class TableApp extends ApplicationAdapter {
         pileTile(x, y, tw, shortH, pl.graveyard(), "Graveyard", "Grave", who + ": graveyard");
         y += shortH + gap;
         pileTile(x, y, tw, shortH, pl.exile(), "Exile", "Exile", who + ": exile");
+    }
+
+    /**
+     * What to call a library's face-up top card. "Revealed": everyone may see it. On the viewer's
+     * own library, "Only you": they alone may look. On somebody else's library the viewer only
+     * ever sees it because the game is showing it to them at that moment (a reveal, a card that
+     * has them look), so it says "Shown to you", not "Only you", which read as if they were
+     * seeing something meant for its owner.
+     */
+    private String libraryTopTag(View.Player pl) {
+        if (pl.libraryTopPublic()) return "Revealed";
+        return pl.seat() == mySeat ? "Only you" : "Shown to you";
     }
 
     /** Graveyard or exile: the top card and how many there are, or a faint outline when empty. */
