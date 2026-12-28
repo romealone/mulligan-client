@@ -267,6 +267,10 @@ each needs engine work beyond a data file. Both are planned after the core game 
 
 ### Horde (co-operative, against an automated deck)
 
+**As built (December 2026):** see decision 159 in `DECISIONS.md` and `engine-forge/.../Horde.java`. The
+plan below is kept for the reasoning; two things turned out differently: the Horde is an ordinary AI seat
+with a rules card (no separate controller was needed), and survivors keep separate life totals and turns.
+
 Rules as commonly played: the players ("survivors") are one team with a shared life total
 of 20 per player and three set-up turns before the horde acts. The horde has no pilot and
 no life total. On its turn it reveals cards from its library until it hits a non-token

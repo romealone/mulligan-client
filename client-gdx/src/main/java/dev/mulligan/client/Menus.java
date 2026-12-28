@@ -226,6 +226,8 @@ final class Menus {
     // solo set-up
     private String format = "Constructed";
     private int opponents = 1;
+    private int allies = 0;                    // Horde, solo: computer players on your side
+    private String hordeDeck = "";             // Horde: which Horde to face
     private Path myDeck;
     private final Path[] theirDecks = new Path[3]; // one per AI opponent; null: a random deck for that one
     private int aiTab;                            // which opponent's deck the list on the Play screen is choosing
@@ -560,7 +562,7 @@ final class Menus {
         y += 36 * s;
 
         ui.button(x, y, bw, bh + 6 * s, "Play solo", false, () -> open(Screen.SOLO), true);
-        ui.line(ui.small, "against 1 to 3 AI opponents", x, y + (bh + 6 * s - ui.small.getCapHeight()) / 2f - 2 * s, bw - 16 * s, TableApp.INK, Align.right);
+        ui.line(ui.small, "against the AI, or the Horde", x, y + (bh + 6 * s - ui.small.getCapHeight()) / 2f - 2 * s, bw - 16 * s, TableApp.INK, Align.right);
         y += bh + 6 * s + gap;
         float halfTop = (bw - gap) / 2f;
         ui.button(x, y, halfTop, bh, "Host game", false, () -> open(Screen.HOST));
@@ -575,12 +577,6 @@ final class Menus {
         ui.button(x + half + gap, y, half, bh, "Quit", false, () -> Gdx.app.exit());
         y += bh + gap;
         y = updateButton(x, y, bw, bh) + 10 * s;
-
-        ui.line(ui.smallBold, "COMING LATER", x + 2 * s, y, bw, TableApp.DIM, Align.left);
-        y += 20 * s;
-        float sh = 36 * s;
-        y = item(x, y, bw, sh, 6 * s, "Internet play by join code", "needs the relay server", null);
-        item(x, y, bw, sh, 6 * s, "Horde mode", "co-op against an automated deck", null);
 
         if (!notice.isEmpty()) ui.line(ui.normal, notice, 20 * s, ui.h - 60 * s, ui.w - 40 * s, TableApp.SELECT, Align.center);
         ui.line(ui.small, "Decks folder: " + services.decksDir().toAbsolutePath(), 20 * s, ui.h - 40 * s, ui.w - 40 * s, TableApp.DIM, Align.center);
@@ -665,9 +661,42 @@ final class Menus {
 
     // ---- play solo ----------------------------------------------------------------------------------
 
+    /** The format as the table is told it: Horde carries the Horde deck's name ("Horde: Zombies"). */
+    private String formatToSend() {
+        return format.equals("Horde") ? "Horde: " + hordeChoice() : format;
+    }
+
+    private String hordeChoice() {
+        List<String[]> all = services.hordeDecks();
+        for (String[] d : all) if (d[0].equals(hordeDeck)) return hordeDeck;
+        return all.isEmpty() ? "Zombies" : all.get(0)[0];
+    }
+
+    /** The list of Horde decks to pick from, in a column. */
+    private void hordePicker(float x, float y, float w, float h) {
+        float s = ui.s;
+        List<String[]> all = services.hordeDecks();
+        String chosen = hordeChoice();
+        float rowH = 58 * s;
+        list("horde-decks", x, y, w, h, all.size(), rowH, (i, rx, ry, rw, rh) -> {
+            String[] d = all.get(i);
+            boolean on = d[0].equals(chosen);
+            ui.rr(rx, ry, rw, rh - 4 * s, 6 * s, on ? TableApp.BUTTON_HOT : ui.over(rx, ry, rw, rh - 4 * s) ? TableApp.BUTTON : TableApp.PANEL);
+            if (on) ui.rr(rx + 3 * s, ry + 6 * s, 4 * s, rh - 16 * s, 2 * s, TableApp.SELECT);
+            ui.line(ui.bold, d[0], rx + 16 * s, ry + 6 * s, rw - 24 * s, TableApp.LIGHT, Align.left);
+            ui.wrap(ui.small, d[1], rx + 16 * s, ry + 26 * s, rw - 24 * s, rh - 30 * s, TableApp.DIM);
+            ui.hoverCard(rx, ry, rw, rh - 4 * s, null, () -> hordeDeck = d[0]);
+        });
+    }
+
     private List<DeckFile> forFormat() {
-        boolean commander = format.equals("Commander"), dandan = format.equals("Dandan");
+        boolean commander = format.equals("Commander"), dandan = format.equals("Dandan"), horde = format.equals("Horde");
         List<DeckFile> out = new ArrayList<>();
+        if (horde) {                                          // any deck may face the Horde, Commander or not
+            out.addAll(decks);
+            for (DeckFile d : stockDecks()) if (d.commander() || d.cards() >= 60) out.add(d);
+            return out;
+        }
         for (DeckFile d : decks) if (d.commander() == commander && (!dandan || d.cards() == 80)) out.add(d);   // a Dandan deck is one shared 80-card list
         // After the player's own decks, the precons: Commander ones for Commander, 60-card ones for Constructed.
         if (!dandan) for (DeckFile d : stockDecks()) if (d.commander() == commander && (commander || d.cards() >= 60)) out.add(d);
@@ -702,15 +731,23 @@ final class Menus {
 
         ui.line(ui.normal, "Format", m, y + 8 * s, 90 * s, TableApp.DIM, Align.left);
         float bx = m + 90 * s;
-        for (String f : new String[]{"Constructed", "Commander", "Dandan"}) {
-            ui.button(bx, y, 130 * s, 36 * s, f, format.equals(f), () -> format = f);
-            bx += 136 * s;
+        for (String f : new String[]{"Constructed", "Commander", "Dandan", "Horde"}) {
+            float fw = (f.length() > 8 ? 138 : 100) * s;
+            ui.button(bx, y, fw, 36 * s, f, format.equals(f), () -> format = f);
+            bx += fw + 6 * s;
         }
-        bx += 40 * s;
-        ui.line(ui.normal, "Opponents", bx, y + 8 * s, 100 * s, TableApp.DIM, Align.left);
+        bx += 24 * s;
+        final boolean dandan = format.equals("Dandan"), horde = format.equals("Horde");
+        ui.line(ui.normal, horde ? "AI allies" : "Opponents", bx, y + 8 * s, 100 * s, TableApp.DIM, Align.left);
         bx += 100 * s;
-        final boolean dandan = format.equals("Dandan");
         if (dandan) opponents = 1;
+        if (horde) {                                           // you, and up to two computer players on your side
+            for (int n = 0; n <= 2; n++) {
+                final int count = n;
+                ui.button(bx, y, 44 * s, 34 * s, " " + n, allies == n, () -> allies = count);
+                bx += 50 * s;
+            }
+        } else
         for (int n = 1; n <= (dandan ? 1 : 3); n++) {
             final int count = n;
             ui.button(bx, y, 44 * s, 34 * s, " " + n, opponents == n, () -> opponents = count);
@@ -727,7 +764,9 @@ final class Menus {
         final List<DeckFile> shown = dandan ? fit : shownIn("mine", fit);
         float rightX = m + colW + 20 * s;
         float tabsH = 0;
-        if (dandan || fit.isEmpty()) {
+        if (horde) {
+            ui.line(ui.normal, "The Horde you face", rightX, y, colW, TableApp.LIGHT, Align.left);
+        } else if (dandan || fit.isEmpty()) {
             ui.line(ui.normal, dandan ? "How Dandan works" : "Opponents play", rightX, y, colW, TableApp.LIGHT, Align.left);
         } else {
             // One tab per opponent, each showing what that opponent will play. The list below sets
@@ -752,7 +791,15 @@ final class Menus {
                 DeckFile d = shown.get(i);
                 deckRow(d, d.path().equals(myDeck), rx, ry, rw, rh, () -> myDeck = d.path());
             });
-            if (dandan) {
+            if (horde) {
+                float noteH = 128 * s;
+                hordePicker(rightX, y, colW, listH - noteH - 8 * s);
+                ui.wrap(ui.small, "You and your allies are one side; the Horde plays itself. It has no hand and no life: damage you deal it mills its library, and it loses when "
+                        + "its library is empty and it has no creatures. It waits three turns, then each turn turns cards over until one is not rank and file: those creatures "
+                        + "enter, that card is cast free. Its creatures have haste and always attack. If every deck on your side has a commander, Commander rules apply (40 life). "
+                        + "Allies play a random deck of the same kind as yours.",
+                        rightX + 4 * s, y + listH - noteH, colW - 8 * s, noteH, TableApp.DIM);
+            } else if (dandan) {
                 ui.ringed(m + colW + 20 * s, y, colW, listH, 8 * s, TableApp.BG, TableApp.LINE, 1 * s);
                 ui.wrap(ui.normal, "Two players, 20 life each, one shared 80-card library and one shared graveyard. "
                         + "Whoever holds or controls a card counts as its owner. The only creature is Dand\u00e2n, a 4/1 that can attack only a player who controls an Island.\n\n"
@@ -795,7 +842,9 @@ final class Menus {
     }
 
     private List<String> problems(Deck deck) {
-        FormatRules rules = format.equals("Commander") ? FormatRules.COMMANDER : format.equals("Dandan") ? FormatRules.DANDAN : FormatRules.STANDARD;
+        boolean hasCommander = false;
+        for (Entry e : deck.entries()) if (e.section() == Section.COMMANDER) hasCommander = true;
+        FormatRules rules = format.equals("Commander") || (format.equals("Horde") && hasCommander) ? FormatRules.COMMANDER : format.equals("Dandan") ? FormatRules.DANDAN : FormatRules.STANDARD;
         List<String> out = new ArrayList<>(rules.validate(deck));
         int unknown = 0;
         String first = null;
@@ -822,9 +871,16 @@ final class Menus {
             }
             ai.add(pick);
         }
+        if (format.equals("Horde")) {                          // allies, not opponents: a random deck each, of the same kind as yours
+            ai.clear();
+            DeckFile mine = find(myDeck);
+            List<Path> same = new ArrayList<>();
+            for (DeckFile d : fit) if (mine != null && d.commander() == mine.commander() && !d.path().equals(myDeck)) same.add(d.path());
+            for (int i = 0; i < allies; i++) ai.add(same.isEmpty() ? myDeck : same.get(rnd.nextInt(same.size())));
+        }
         services.setUndo(undo);
         services.setMulligans(mulligans);
-        ui.startSolo(format, myDeck, ai);
+        ui.startSolo(formatToSend(), myDeck, ai);
     }
 
     // ---- host a game ---------------------------------------------------------------------------------
@@ -894,14 +950,17 @@ final class Menus {
             if (find(myDeck) == null || !fit.contains(find(myDeck))) myDeck = fit.isEmpty() ? null : fit.get(0).path();
             ui.line(ui.normal, "Format", m, y + 8 * s, 90 * s, TableApp.DIM, Align.left);
             float bx = m + 90 * s;
-            for (String f : new String[]{"Constructed", "Commander", "Dandan"}) {
-                ui.button(bx, y, 130 * s, 36 * s, f, format.equals(f), () -> format = f);
-                bx += 136 * s;
+            final boolean hostHorde = format.equals("Horde");
+            if (hostHorde) hostSeats = Math.min(3, hostSeats); else hostSeats = Math.max(2, hostSeats);
+            for (String f : new String[]{"Constructed", "Commander", "Dandan", "Horde"}) {
+                float fw = (f.length() > 8 ? 138 : 96) * s;
+                ui.button(bx, y, fw, 36 * s, f, format.equals(f), () -> format = f);
+                bx += fw + 6 * s;
             }
-            bx += 30 * s;
-            ui.line(ui.normal, "Seats", bx, y + 8 * s, 60 * s, TableApp.DIM, Align.left);
-            bx += 62 * s;
-            for (int n = 2; n <= 4; n++) {
+            bx += 16 * s;
+            ui.line(ui.normal, hostHorde ? "Players" : "Seats", bx, y + 8 * s, 66 * s, TableApp.DIM, Align.left);
+            bx += 68 * s;
+            for (int n = hostHorde ? 1 : 2; n <= (hostHorde ? 3 : 4); n++) {
                 final int count = n;
                 ui.button(bx, y, 44 * s, 36 * s, " " + n, hostSeats == n, () -> hostSeats = count);
                 bx += 50 * s;
@@ -919,6 +978,16 @@ final class Menus {
             if (!onServer) undoToggle(m, y);
             else ui.line(ui.small, "Server tables allow undo and use normal mulligans.", m, y + 10 * s, ui.w - 2 * m, TableApp.DIM, Align.left);
             y += 54 * s;
+            if (hostHorde) {                                   // which Horde the table faces
+                ui.line(ui.normal, "Horde", m, y + 8 * s, 90 * s, TableApp.DIM, Align.left);
+                float hx = m + 90 * s;
+                final String chosenHorde = hordeChoice();
+                for (String[] d : services.hordeDecks()) {
+                    ui.button(hx, y, 118 * s, 36 * s, d[0], d[0].equals(chosenHorde), () -> hordeDeck = d[0]);
+                    hx += 124 * s;
+                }
+                y += 46 * s;
+            }
             ui.line(ui.normal, format.equals("Dandan") ? "The shared deck (both players use it)" : "Your deck", m, y, 400 * s, TableApp.LIGHT, Align.left);
             y += 24 * s;
             final boolean hostDandan = format.equals("Dandan");
@@ -1000,7 +1069,7 @@ final class Menus {
 
     /** Asks the server for a free table, sits down at it as its owner and hands over to the joined-table screen. */
     private void openServerTable() {
-        final String relay = myRelay(), name = myName(), fmt = format;
+        final String relay = myRelay(), name = myName(), fmt = formatToSend();
         final int count = hostSeats;
         final DeckFile deck = find(myDeck);
         if (relay.isEmpty()) { netStatus = "Fill in the server address to run the game on the server."; return; }
@@ -1028,7 +1097,7 @@ final class Menus {
         try {
             services.setUndo(undo);
             services.setMulligans(mulligans);
-            hosting = services.hostGame(format, hostSeats, myName(), myDeck);
+            hosting = services.hostGame(formatToSend(), hostSeats, myName(), myDeck);
             netStatus = "";
             final String relay = myRelay();
             final dev.mulligan.host.net.TableServer table = hosting;
@@ -1094,6 +1163,11 @@ final class Menus {
         dev.mulligan.protocol.HostMessage.Lobby lobby = joined.lobby();
         if (lobby == null) { ui.line(ui.normal, "Connected. Waiting for the host\u2026", m, y, ui.w - 2 * m, TableApp.DIM, Align.left); return; }
         format = lobby.format();
+        if (format.regionMatches(true, 0, "Horde", 0, 5)) {    // "Horde: Zombies": the format, and which Horde
+            int colon = format.indexOf(':');
+            if (colon >= 0) hordeDeck = format.substring(colon + 1).strip();
+            format = "Horde";
+        }
         float leftW = (ui.w - 2 * m - 20 * s) * 0.5f, rx = m + leftW + 20 * s, rightW = ui.w - 2 * m - 20 * s - leftW;
         boolean own = joined.owner();
         String code = joinedCode;

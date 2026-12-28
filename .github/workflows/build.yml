@@ -80,6 +80,10 @@ jobs:
           run ChoiceCardsCheck "$FORGE" /tmp/mulligan-data $T/anticipate-test.dck $T/lands-test.dck
           run ChosenCheck "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/horn-test.dck
           run ImproviseCheck "$FORGE" /tmp/mulligan-data $T/improvise-test.dck $T/lands-test.dck
+          run HordeDecksCheck "$FORGE" /tmp/mulligan-data
+          run HordeCheck "$FORGE" /tmp/mulligan-data $T/lands-test.dck "Horde: Zombies"
+          run HordeCheck "$FORGE" /tmp/mulligan-data $T/decks/edh_green.dck "Horde: Goblins"
+          run HordeCheck "$FORGE" /tmp/mulligan-data $T/decks/green.dck "Horde: Dinosaurs" $T/decks/red.dck
           P="$FORGE/res/quest/commanderprecons"
           run QuitRestartCheck "$FORGE" /tmp/mulligan-data "$P/Counter Intelligence [EOC] [2025].dck" "$P/Avengers Assemble [MSC] [2026].dck" "$P/Doom Prevails [MSC] [2026].dck" "$P/The Fantastic Four [MSC] [2026].dck"
 

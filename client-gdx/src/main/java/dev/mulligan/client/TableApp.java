@@ -1554,7 +1554,10 @@ public final class TableApp extends ApplicationAdapter {
         seatAnchors.put(pl.seat(), new float[]{tx + iz / 2f, top ? infoY + info : infoY});     // arrows at a player end at their life total
         if (tx + iz < right) { heart(tx, iy, iz, ATTACK); tx += iz + 5 * s; }
         float lifeX = tx;
-        tx = stat(tx, ty, right, "Life", String.valueOf(pl.life()), LIGHT, false, null);
+        // The Horde has no life total: what is left of its library is what the survivors wear down.
+        final boolean theHorde = who != null && who.startsWith("The Horde");
+        tx = theHorde ? stat(tx, ty, right, "Cards left", String.valueOf(pl.librarySize()), LIGHT, false, null)
+                : stat(tx, ty, right, "Life", String.valueOf(pl.life()), LIGHT, false, null);
         // When a player can be chosen (to attack, or as a target), their name and life total are the thing to click.
         if (p != null) for (int k = 0; k < p.choices().size(); k++) {
             Integer seat = p.choices().get(k).seat();

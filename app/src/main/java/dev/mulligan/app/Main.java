@@ -64,6 +64,12 @@ public final class Main {
         @Override public View.CardInfo cardInfo(String name) { return ready ? ForgeCatalog.info(name) : null; }
         @Override public boolean knowsCard(String name) { return ready && ForgeCatalog.knows(name); }
 
+        @Override public List<String[]> hordeDecks() {
+            List<String[]> out = new ArrayList<>();
+            for (dev.mulligan.forge.HordeDecks.List d : dev.mulligan.forge.HordeDecks.ALL) out.add(new String[]{d.name(), d.about()});
+            return out;
+        }
+
         @Override public SeatLink startSolo(String format, Path myDeck, List<Path> aiDecks) throws IOException {
             List<TableServer.SeatSpec> specs = new ArrayList<>();
             specs.add(new TableServer.SeatSpec(0, false, "You", name(myDeck), ForgeTable.readDeck(myDeck)));

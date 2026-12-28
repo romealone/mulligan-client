@@ -15,7 +15,8 @@ Mulligan is the window, the table, the networking and the server around it.
 - **Online** with friends: host from your own computer, join by a six-character code through
   a small relay server you run yourself, or play on a server table so that nobody's home
   connection carries the game. Connections are encrypted between the players.
-- **Formats:** Commander, Constructed (60 cards) and Dandan (two players, one shared deck).
+- **Formats:** Commander, Constructed (60 cards), Dandan (two players, one shared deck) and Horde
+  (one to three players together against a deck that plays itself; five Horde decks included).
 - **Decks:** build them in the app, import from the clipboard, or drop text files in the
   `decks` folder. The preconstructed decks that come with the rules engine are offered too.
 - **Card pictures** fetched as needed and kept on disk, with a text fallback.
