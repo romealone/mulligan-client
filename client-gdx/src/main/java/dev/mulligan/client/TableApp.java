@@ -743,15 +743,17 @@ public final class TableApp extends ApplicationAdapter {
     }
 
     private static final java.util.regex.Pattern LOSES_LIFE = java.util.regex.Pattern.compile("\\blose(s)? \\d+ life\\b"),
-            GAINS_LIFE = java.util.regex.Pattern.compile("\\bgain(s)? \\d+ life\\b");
+            GAINS_LIFE = java.util.regex.Pattern.compile("\\bgain(s)? \\d+ life\\b"),
+            REVEALS = java.util.regex.Pattern.compile("(?i)\\breveal(s|ed)?\\b|searched their library for");
 
     /**
      * Red for a line in which a player loses life or is dealt damage, green for one in which a
-     * player gains life, otherwise the ordinary log colour.
+     * player gains life, yellow for one in which cards are revealed, otherwise the ordinary log colour.
      */
     private static Color logColor(String line, List<String> names) {
         if (GAINS_LIFE.matcher(line).find()) return LIFE_UP;
         if (LOSES_LIFE.matcher(line).find()) return LIFE_DOWN;
+        if (REVEALS.matcher(line).find()) return SELECT;
         int at = line.indexOf(" damage to ");
         if (at >= 0) {
             String target = line.substring(at + 11);
@@ -2313,10 +2315,10 @@ public final class TableApp extends ApplicationAdapter {
         View.Game g = u.game();
         rr(x, y, sw, sh, 8 * s, PANEL);
         float bx = x + sw;
-        float togW = 96 * s;
+        float togW = new GlyphLayout(bold, "« Panel").width + 28 * s;
         bx -= togW;
         button(bx, y, togW, sh, "« Panel", false, () -> panelOpen = true);
-        float quitW = 76 * s;
+        float quitW = new GlyphLayout(bold, "Menu").width + 28 * s;
         bx -= quitW + 5 * s;
         button(bx, y, quitW, sh, u.finished() ? "Menu" : "Quit", false, this::leaveTable);
         bx -= 5 * s;
@@ -2329,7 +2331,7 @@ public final class TableApp extends ApplicationAdapter {
         float left = x + 10 * s;
         if (p != null && !u.finished() && p.kind() == View.PromptKind.SHOW) {
             // Something to read: the list is in the panel; here, what it is and the way on.
-            float dw = 64 * s;
+            float dw = new GlyphLayout(bold, "OK").width + 28 * s;
             bx -= dw + 5 * s;
             button(bx, y, dw, sh, "OK", false, () -> link.respond(p.promptId(), List.of()));
             if (p.text().endsWith(".")) text = p.text();          // a whole sentence that already names the cards
@@ -2341,7 +2343,7 @@ public final class TableApp extends ApplicationAdapter {
         } else if (p != null && !u.finished()) {
             if (!single(p)) {
                 boolean ok = picked.size() >= p.min() && picked.size() <= p.max();
-                float dw = 64 * s;
+                float dw = new GlyphLayout(bold, "Done").width + 28 * s;
                 bx -= dw + 5 * s;
                 button(bx, y, dw, sh, "Done", false, ok ? () -> link.respond(p.promptId(), new ArrayList<>(picked)) : null);
             }
@@ -2350,11 +2352,19 @@ public final class TableApp extends ApplicationAdapter {
             int fitted = 0;
             float[] widths = new float[list.size()];
             float total = 0;
+            // Every button as wide as its words (in the bold face it is drawn in). Only when they do
+            // not all fit are long ones cut short, and what still does not fit goes behind "+N more".
+            float room = bx - left - minText, natural = 0;
             for (int i = 0; i < list.size(); i++) {
                 Choice c = p.choices().get(list.get(i));
                 String label = (i < 9 ? (i + 1) + " " : "") + (c.seat() != null ? "Player: " + c.label() : c.label());
-                widths[i] = Math.min(220 * s, new GlyphLayout(normal, label).width + 22 * s);
-                if (total + widths[i] + 5 * s > bx - left - minText) break;
+                widths[i] = new GlyphLayout(bold, label).width + 28 * s;
+                natural += widths[i] + 5 * s;
+            }
+            boolean tight = natural > room;
+            for (int i = 0; i < list.size(); i++) {
+                if (tight) widths[i] = Math.min(220 * s, widths[i]);
+                if (total + widths[i] + 5 * s > room) break;
                 total += widths[i] + 5 * s;
                 fitted++;
             }
@@ -2368,9 +2378,10 @@ public final class TableApp extends ApplicationAdapter {
             }
             bx -= total;
             if (fitted < list.size()) {
-                float mw = 150 * s;
+                String more = "+" + (list.size() - fitted) + " more (open panel)";
+                float mw = new GlyphLayout(bold, more).width + 28 * s;
                 bx -= mw + 5 * s;
-                button(bx, y, mw, sh, "+" + (list.size() - fitted) + " more (open panel)", false, () -> panelOpen = true);
+                button(bx, y, mw, sh, more, false, () -> panelOpen = true);
             }
         }
         line(normal, text, left, y + (sh - normal.getCapHeight()) / 2f - 2 * s, bx - left - 10 * s,
