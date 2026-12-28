@@ -315,7 +315,7 @@ public final class TableApp extends ApplicationAdapter {
     void leaveTable() {
         resetEffects();
         SeatLink l = link;
-        if (l != null && !l.latest().finished()) l.concedeGame();
+        if (l != null && !l.latest().finished()) l.leaveGame();
         menus.closeNetwork();
         link = null;
         pile = null;
