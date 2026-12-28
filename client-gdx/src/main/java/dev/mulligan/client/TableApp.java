@@ -873,6 +873,12 @@ public final class TableApp extends ApplicationAdapter {
                     List.of(new Choice("No blocks", null, null, null)), 1, 2, 0, 0, 0);
             return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
         }
+        if (kind.equals("reveal")) {                                // two cards being revealed by an opponent
+            int me = Math.max(0, u.game().viewerSeat());
+            View.Prompt p = new View.Prompt(-76, me, View.PromptKind.SHOW, "AI 1 used Cultivate and searched their library for Forest and Grizzly Bears.",
+                    List.of(new Choice("Forest", 9601L, null, null), new Choice("Grizzly Bears", 9602L, null, null)), 0, 0, 0, 0, 3000);
+            return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
+        }
         if (kind.equals("number")) {                                // a number to type, as an X spell asks
             int me = Math.max(0, u.game().viewerSeat());
             View.Prompt p = new View.Prompt(-77, me, View.PromptKind.CHOOSE_NUMBER, "Choose a value for X.", List.of(), 0, 1, 0, 7, 0);
@@ -1175,6 +1181,7 @@ public final class TableApp extends ApplicationAdapter {
         lastCentres.putAll(groupCentres);
 
         spotlight(link, g, seatNames, tableW, zh + pad / 2 + phaseH / 2f);
+        revealed(p, g, tableW, zh + pad / 2 + phaseH / 2f);
         if (p != null && p.kind() == View.PromptKind.CHOOSE_NUMBER && p.choices().isEmpty()) panelOpen = true;   // typing needs the panel
         if (!panelOpen) strip(link, u, p, pad, boardH + pad, tableW - 2 * pad, stripH - 4 * s);
         hand(link, p, order.get(0), pad, h - pad - handH, tableW - 2 * pad, handH);
@@ -1393,6 +1400,47 @@ public final class TableApp extends ApplicationAdapter {
         if (p == null || choice < 0 || choice >= p.choices().size()) return false;
         String label = p.choices().get(choice).label();
         return label != null && label.startsWith(SELECTED);
+    }
+
+    /**
+     * Cards that are being revealed, shown large at the edge of the table the way a spell is:
+     * up to three side by side, to the left of whatever is on the stack. They stay while the
+     * list is up; when the player is passing ahead the host takes the list away after a few seconds.
+     */
+    private void revealed(View.Prompt p, View.Game g, float tableW, float midY) {
+        if (p == null || p.kind() != View.PromptKind.SHOW) return;
+        List<String> cards = new ArrayList<>();
+        for (Choice c : p.choices()) if (c.objectId() != null && c.label() != null && cardResolver.apply(c.label()) != null) cards.add(c.label());
+        if (cards.isEmpty()) return;
+        if (p.timeoutMillis() > 0) fxActive = true;                 // it will go away by itself: keep drawing until it does
+        int n = Math.min(3, cards.size());
+        float cw = 150 * s, ch = cw / CardImages.ASPECT, gap = 10 * s, m = 16 * s;
+        float right = tableW - m - (g.stack().isEmpty() && lastTop == null ? 0 : 200 * s);      // leave the spell on the stack where it is
+        float x0 = right - n * cw - (n - 1) * gap, y = midY - ch / 2f - 10 * s;
+        if (x0 < m) return;
+        rr(x0 - 8 * s, y - 30 * s, n * cw + (n - 1) * gap + 16 * s, ch + 40 * s + (cards.size() > n ? 16 * s : 0), 12 * s, SHADE);
+        line(smallBold, cards.size() == 1 ? "Revealed" : "Revealed: " + cards.size() + " cards", x0 - 4 * s, y - 22 * s, n * cw + (n - 1) * gap + 8 * s, SELECT, Align.center);
+        for (int i = 0; i < n; i++) {
+            String key = cards.get(i);
+            View.CardInfo ci = cardResolver.apply(key);
+            float x = x0 + i * (cw + gap);
+            com.badlogic.gdx.graphics.Texture pic = cardImages.get(key, CardImages.Size.NORMAL);
+            if (pic == null && cardImages.enabled()) pic = cardImages.get(key, CardImages.Size.SMALL);
+            if (pic != null) {
+                ringed(x, y, cw, ch, 8 * s, INK, SELECT, 2.5f * s);
+                image(pic, x, y, cw, ch, 1f);
+            } else {
+                ringed(x, y, cw, ch, 8 * s, tint(ci), SELECT, 2.5f * s);
+                float ix = x + 8 * s, iw = cw - 16 * s, ty = y + 8 * s;
+                ty += wrap(bold, ci.name(), ix, ty, iw, bold.getLineHeight() * 2.2f, INK) + 2 * s;
+                ty += line(small, shortType(ci.typeLine()), ix, ty, iw, INK, Align.left) + 3 * s;
+                fill(ix, ty, iw, 1, INK);
+                wrap(small, ci.text() == null ? "" : ci.text(), ix, ty + 5 * s, iw, y + ch - ty - 12 * s, INK);
+            }
+            hits.add(new Hit(x, y, cw, ch, null, key, null));
+        }
+        if (cards.size() > n) line(small, "and " + (cards.size() - n) + " more in the list", x0, y + ch + 6 * s, n * cw + (n - 1) * gap, LIGHT, Align.center);
+        flush();
     }
 
     /** An arrow from the card being shown to each thing it targets: a permanent, or a player. */
