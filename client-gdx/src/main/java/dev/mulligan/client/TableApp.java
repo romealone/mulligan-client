@@ -686,6 +686,7 @@ public final class TableApp extends ApplicationAdapter {
         }
         popup();
         flush();
+        if (pictureAfterFrame != null && TARGET_SHOT != null) { flush(); savePicture(pictureAfterFrame); pictureAfterFrame = null; }   // automated checks
         autoplay(link, u, p);
     }
 
@@ -1210,15 +1211,36 @@ public final class TableApp extends ApplicationAdapter {
      * resolves. The host holds instants and sorceries there for a moment, so nothing happens
      * without being seen first.
      */
+    /** How long something that targets stays on screen at least, with its arrows, even if it has already resolved. */
+    private static final long TARGET_SHOW_MILLIS = 3000;
+    private static final String TARGET_SHOT = System.getenv("MULLIGAN_SHOT_TARGET");
+    private boolean targetShotTaken;
+    private View.StackItem lastTop;                                  // the newest thing seen on top of the stack
+    private long lastTopAt;                                          // when it was first seen
+    private final Map<Long, float[]> lastTargetSpots = new HashMap<>();   // where its targets were, for when they are gone
+
     private void spotlight(SeatLink link, View.Game g, List<String> seatNames, float tableW, float midY) {
-        if (g.stack().isEmpty()) return;
-        View.StackItem top = g.stack().get(0);
+        long now = System.currentTimeMillis();
+        View.StackItem top = g.stack().isEmpty() ? null : g.stack().get(0);
+        if (top != null) {
+            if (lastTop == null || lastTop.id() != top.id()) { lastTopAt = now; lastTargetSpots.clear(); }
+            lastTop = top;
+        } else {
+            // Nothing on the stack any more. Something that targeted stays up until its three seconds are over.
+            if (lastTop == null || lastTop.targets().isEmpty() || now - lastTopAt >= TARGET_SHOW_MILLIS) { lastTop = null; return; }
+            top = lastTop;
+            fxActive = true;
+        }
+        if (!top.targets().isEmpty() && now - lastTopAt < TARGET_SHOW_MILLIS) fxActive = true;
+        final boolean lingering = g.stack().isEmpty();
+        final int below = Math.max(0, g.stack().size() - 1);
         View.CardInfo ci = link.card(top.cardKey());
         float cw = 178 * s, ch = 232 * s, m = 16 * s;
         float x = tableW - cw - m, y = midY - ch / 2f;
         // Closed by the player because it was in the way: a small tab stays at the edge to bring it
         // back. It is closed for this one thing only; the next thing on the stack opens as usual.
-        if (spotlightClosed == top.id()) {
+        // (Something that targets is always shown for its three seconds, closed or not.)
+        if (spotlightClosed == top.id() && !lingering && (top.targets().isEmpty() || now - lastTopAt >= TARGET_SHOW_MILLIS)) {
             String label = "Show " + (ci == null ? "the stack" : ci.name());
             float bw = Math.min(300 * s, new GlyphLayout(bold, label).width + 28 * s), bh = 24 * s;
             button(tableW - bw - m, midY + 36 * s, bw, bh, label, false, () -> spotlightClosed = -1);      // just under the turn bar
@@ -1235,19 +1257,20 @@ public final class TableApp extends ApplicationAdapter {
         if (pic != null) {
             cw = 164 * s; ch = cw / CardImages.ASPECT; x = tableW - cw - m; y = midY - ch / 2f - 20 * s;
             float textH = 54 * s;
-            rr(x - 8 * s, y - 34 * s, cw + 16 * s, ch + 46 * s + textH + (g.stack().size() > 1 ? 18 * s : 0), 12 * s, SHADE);
+            rr(x - 8 * s, y - 34 * s, cw + 16 * s, ch + 46 * s + textH + (below > 0 ? 18 * s : 0), 12 * s, SHADE);
             line(smallBold, head, x - 4 * s, y - 24 * s, cw + 8 * s, spell ? SELECT : LIGHT, Align.center);
             ringed(x, y, cw, ch, 8 * s, INK, spell ? SELECT : INK, 2.5f * s);
             image(pic, x, y, cw, ch, 1f);
             wrap(small, top.text(), x, y + ch + 8 * s, cw, textH - 6 * s, LIGHT);
-            if (g.stack().size() > 1) line(small, "+" + (g.stack().size() - 1) + " more below it on the stack", x, y + ch + textH + 8 * s, cw, LIGHT, Align.center);
+            if (below > 0) line(small, "+" + below + " more below it on the stack", x, y + ch + textH + 8 * s, cw, LIGHT, Align.center);
             hits.add(new Hit(x, y, cw, ch, null, top.cardKey(), null));
             flush();
-            button(x + cw + 6 * s - closeSize, y - 31 * s, closeSize, closeSize, "\u00d7", false, () -> spotlightClosed = topId);
+            targetArrows(top, x, y, cw, ch);
+            if (!lingering) button(x + cw + 6 * s - closeSize, y - 31 * s, closeSize, closeSize, "\u00d7", false, () -> spotlightClosed = topId);
             flush();
             return;
         }
-        rr(x - 8 * s, y - 34 * s, cw + 16 * s, ch + 46 * s + (g.stack().size() > 1 ? 18 * s : 0), 12 * s, SHADE);
+        rr(x - 8 * s, y - 34 * s, cw + 16 * s, ch + 46 * s + (below > 0 ? 18 * s : 0), 12 * s, SHADE);
         line(smallBold, head, x - 4 * s, y - 24 * s, cw + 8 * s, spell ? SELECT : LIGHT, Align.center);
         ringed(x, y, cw, ch, 9 * s, tint(ci), spell ? SELECT : INK, 2.5f * s);
         float ix = x + 9 * s, iw = cw - 18 * s, ty = y + 8 * s;
@@ -1262,11 +1285,26 @@ public final class TableApp extends ApplicationAdapter {
         }
         // The stack text says what it is doing right now, including targets.
         wrap(small, top.text(), ix, ty, iw, y + ch - ty - 8 * s, INK);
-        if (g.stack().size() > 1) line(small, "+" + (g.stack().size() - 1) + " more below it on the stack", x, y + ch + 8 * s, cw, LIGHT, Align.center);
+        if (below > 0) line(small, "+" + below + " more below it on the stack", x, y + ch + 8 * s, cw, LIGHT, Align.center);
         hits.add(new Hit(x, y, cw, ch, null, top.cardKey(), null));
         flush();
-        button(x + cw + 6 * s - closeSize, y - 31 * s, closeSize, closeSize, "\u00d7", false, () -> spotlightClosed = topId);
+        targetArrows(top, x, y, cw, ch);
+        if (!lingering) button(x + cw + 6 * s - closeSize, y - 31 * s, closeSize, closeSize, "\u00d7", false, () -> spotlightClosed = topId);
         flush();
+    }
+
+    /** An arrow from the card being shown to each thing it targets: a permanent, or a player. */
+    private void targetArrows(View.StackItem item, float x, float y, float cw, float ch) {
+        if (item.targets().isEmpty()) return;
+        Color c = new Color(SELECT.r, SELECT.g, SELECT.b, 0.95f);
+        for (long t : item.targets()) {
+            float[] to = t < 0 ? seatAnchors.get((int) (-t - 1)) : groupCentres.get(t);
+            if (to != null) lastTargetSpots.put(t, new float[]{to[0], to[1]});
+            else to = lastTargetSpots.get(t);                     // it has left the table (destroyed, say): point at where it was
+            if (to == null) continue;
+            arrow(x, y + ch / 2f, to[0], to[1], c, 4 * s);
+            if (TARGET_SHOT != null && !targetShotTaken && (t > 0 || System.getenv("MULLIGAN_SHOT_TARGET_ANY") != null)) { targetShotTaken = true; pictureAfterFrame = TARGET_SHOT; }   // automated checks
+        }
     }
 
     /**

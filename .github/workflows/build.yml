@@ -70,6 +70,7 @@ jobs:
           run LibraryTopCheck private "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/vizier-test.dck
           run RevealCheck shown "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/cultivate-test.dck
           run RevealCheck hidden "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/tutor-test.dck
+          run TargetsCheck "$FORGE" /tmp/mulligan-data $T/ground-test.dck $T/bolt-test.dck
 
       - uses: actions/upload-artifact@v4
         with:
