@@ -871,6 +871,37 @@ public final class TableApp extends ApplicationAdapter {
                     List.of(new Choice("No blocks", null, null, null)), 1, 2, 0, 0, 0);
             return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
         }
+        if (kind.equals("number")) {                                // a number to type, as an X spell asks
+            int me = Math.max(0, u.game().viewerSeat());
+            View.Prompt p = new View.Prompt(-77, me, View.PromptKind.CHOOSE_NUMBER, "Choose a value for X.", List.of(), 0, 1, 0, 7, 0);
+            String typed = System.getenv("MULLIGAN_TEST_NUMBER_TEXT");
+            if (typed != null && numberFor == -77 && !numberTestDone && numberSubmit != null) { numberTestDone = true; setField("number--77", typed); numberSubmit.run(); }
+            return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
+        }
+        if (kind.equals("counters")) {                              // counters on permanents and players, and commander damage
+            List<View.Player> players = new ArrayList<>(u.game().players());
+            int me = Math.max(0, u.game().viewerSeat());
+            for (int i = 0; i < players.size(); i++) {
+                View.Player pl = players.get(i);
+                List<PermanentGroup> groups = new ArrayList<>();
+                int n = 0;
+                for (PermanentGroup g : pl.battlefield()) {
+                    Map<String, Integer> c = n % 3 == 0 ? Map.of("P1P1", 2, View.GRANTED + "Flying", 1, View.GRANTED + "Trample", 1) : n % 3 == 1 ? Map.of("M1M1", 1, View.GRANTED + "Deathtouch", 1) : Map.of("Charge", 5, "P1P1", 1, "Shield", 1, "Oil", 2);
+                    boolean creature = g.power() != 0 || g.toughness() != 0;
+                    int dp = n % 3 == 0 ? 3 : n % 3 == 1 ? -1 : 1;
+                    groups.add(new PermanentGroup(g.groupId(), g.controllerSeat(), g.cardKey(), g.name(), g.token(), g.tapped(), g.summoningSick(), g.attacking(), g.blocking(),
+                            creature ? g.power() + dp : g.power(), creature ? g.toughness() + dp : g.toughness(), g.damage(), c, g.count(), g.sampleIds(),
+                            g.attackSeat(), g.attackTargetGroup(), g.blockedGroup(), g.attachedToGroup()));
+                    n++;
+                }
+                Map<String, Long> counters = i == me ? Map.of("Poison", 8L, "Experience", 3L, "Energy", 5L) : Map.of("Poison", 2L);
+                Map<String, Integer> damage = i == me ? Map.of("Azami, Lady of Scrolls", 16) : Map.of("Isamaru, Hound of Konda", 6);
+                players.set(i, new View.Player(pl.seat(), pl.life(), pl.handSize(), pl.librarySize(), pl.manaPool(), counters, pl.hand(), pl.graveyard(), pl.exile(), pl.command(),
+                        groups, pl.permanentCount(), pl.reserves(), pl.commanders(), pl.libraryTop(), pl.libraryTopPublic(), damage));
+            }
+            View.Game g = u.game();
+            return new TableUpdate(u.revision(), new View.Game(g.viewerSeat(), g.turn(), g.activeSeat(), g.prioritySeat(), g.phase(), players, g.stack(), g.autoPass()), u.prompt(), u.log(), u.finished(), u.result(), u.seatNames());
+        }
         if (kind.equals("selected")) {                              // one click at a time, as proliferate asks: every other permanent already picked
             List<Choice> choices = new ArrayList<>();
             int me = Math.max(0, u.game().viewerSeat());
@@ -1142,6 +1173,7 @@ public final class TableApp extends ApplicationAdapter {
         lastCentres.putAll(groupCentres);
 
         spotlight(link, g, seatNames, tableW, zh + pad / 2 + phaseH / 2f);
+        if (p != null && p.kind() == View.PromptKind.CHOOSE_NUMBER && p.choices().isEmpty()) panelOpen = true;   // typing needs the panel
         if (!panelOpen) strip(link, u, p, pad, boardH + pad, tableW - 2 * pad, stripH - 4 * s);
         hand(link, p, order.get(0), pad, h - pad - handH, tableW - 2 * pad, handH);
     }
@@ -1307,6 +1339,49 @@ public final class TableApp extends ApplicationAdapter {
         flush();
     }
 
+    private long numberFor = -1;            // the number question the box below belongs to
+    private String numberError;             // what was wrong with what was typed, or null
+    private Runnable numberSubmit;          // what Enter does while that box has the keyboard
+    private boolean numberTestDone;         // automated checks only
+
+    /**
+     * A number to type: the value of X, an amount to pay. Only digits are accepted; anything
+     * else, or a number outside what is allowed, gets a line in red and the box stays open.
+     */
+    private float numberEntry(SeatLink link, View.Prompt p, float x, float y, float cw) {
+        final String id = "number-" + p.promptId();
+        if (numberFor != p.promptId()) { numberFor = p.promptId(); numberError = null; setField(id, ""); focus = id; }
+        String say = p.text();
+        int cut = say.startsWith("Not allowed: ") ? say.indexOf(" || ") : -1;
+        if (cut > 0) {
+            y += wrap(bold, say.substring(0, cut), x, y, cw, 170 * s, LIFE_DOWN) + 8 * s;
+            say = say.substring(cut + 4);
+        }
+        y += wrap(normal, say, x, y, cw, 150 * s, LIGHT) + 8 * s;
+        final long lo = p.numberMin(), hi = p.numberMax();
+        final String range = hi >= Integer.MAX_VALUE ? "A whole number, " + lo + " or more." : "A whole number from " + lo + " to " + hi + ".";
+        y += line(small, range, x, y, cw, DIM, Align.left) + 8 * s;
+        textField(id, x, y, cw, 38 * s, "Type a number");
+        y += 46 * s;
+        Runnable submit = () -> {
+            String typed = field(id).strip();
+            if (typed.isEmpty()) { numberError = "Type a number first."; return; }
+            if (!typed.matches("[0-9]+")) { numberError = "\"" + typed + "\" is not a whole number. Use digits only, like 3."; return; }
+            long value;
+            try { value = Long.parseLong(typed); } catch (NumberFormatException e) { value = Long.MAX_VALUE; }
+            if (value < lo || value > hi) { numberError = typed + " is not allowed here. " + range; return; }
+            numberError = null;
+            focus = null;
+            link.respond(p.promptId(), List.of((int) value));
+        };
+        numberSubmit = submit;
+        if (numberError != null) y += wrap(bold, numberError, x, y, cw, 90 * s, LIFE_DOWN) + 8 * s;
+        button(x, y, cw, 36 * s, "OK", false, submit, true);
+        y += 44 * s;
+        button(x, y, cw, 30 * s, "Cancel", false, () -> { focus = null; numberError = null; link.respond(p.promptId(), List.of()); });
+        return y + 38 * s;
+    }
+
     /** In front of a choice the host says is already picked (see the host's TableWords.SELECTED). */
     static final String SELECTED = "Selected: ";
 
@@ -1456,6 +1531,7 @@ public final class TableApp extends ApplicationAdapter {
         }
         tx = stat(tx, ty, right, "Hand", String.valueOf(pl.handSize()), DIM, false, null);
         tx = stat(tx, ty, right, "Library", String.valueOf(pl.librarySize()), DIM, false, null);
+        tx = playerChips(pl, tx, ty, right);
         if (pl.permanentCount() > 12) stat(tx, ty, right, "Permanents", String.valueOf(pl.permanentCount()), DIM, false,
                 () -> openBoard(who + ": battlefield", pl.battlefield()));
 
@@ -1482,6 +1558,37 @@ public final class TableApp extends ApplicationAdapter {
             ry -= 26 * s;
         }
         flush();
+    }
+
+    /**
+     * What a player has collected, as chips after their other numbers: poison (out of 10),
+     * commander damage from each commander (out of 21), then experience, energy and the rest.
+     * Poison and commander damage turn red when the player is close to losing to them.
+     */
+    private float playerChips(View.Player pl, float tx, float ty, float right) {
+        Long poison = null;
+        for (Map.Entry<String, Long> c : pl.counters().entrySet()) if (counterName(c.getKey()).equalsIgnoreCase("poison")) poison = c.getValue();
+        if (poison != null) tx = chip(tx, ty, right, "Poison " + poison + "/10", poison >= 7 ? COUNTER_MINUS : COUNTER_POISON, LIGHT);
+        for (Map.Entry<String, Integer> d : pl.commanderDamage().entrySet()) {
+            String from = d.getKey().contains(",") ? d.getKey().substring(0, d.getKey().indexOf(',')) : d.getKey();
+            tx = chip(tx, ty, right, "Cmdr " + d.getValue() + "/21 " + from, d.getValue() >= 15 ? COUNTER_MINUS : COUNTER_OTHER, LIGHT);
+        }
+        for (Map.Entry<String, Long> c : pl.counters().entrySet()) {
+            String n = counterName(c.getKey());
+            if (n.equalsIgnoreCase("poison")) continue;
+            Color fill = counterColor(c.getKey());
+            tx = chip(tx, ty, right, n + " " + c.getValue(), fill, fill == COUNTER_KEYWORD ? INK : LIGHT);
+        }
+        return tx;
+    }
+
+    /** One chip in a player's info bar. Left out when there is no room for it. */
+    private float chip(float x, float y, float right, String text, Color fill, Color ink) {
+        float pw = new GlyphLayout(smallBold, text).width + 14 * s, ph = smallBold.getLineHeight() + 3 * s;
+        if (x + pw > right) return x;
+        rrOver(x, y - 1 * s, pw, ph, ph / 2f, fill);
+        line(smallBold, text, x, y + 0.5f * s, pw, ink, Align.center);
+        return x + pw + 8 * s;
     }
 
     static final Color GOLD = Color.valueOf("f2c14e"), SHOWN = Color.valueOf("2fb5a8"), CARD_BACK = Color.valueOf("3a3f4a"), BACK_EDGE = Color.valueOf("5a6170");
@@ -1739,27 +1846,119 @@ public final class TableApp extends ApplicationAdapter {
      */
     private void counterPills(PermanentGroup pg, View.CardInfo ci, float tx, float ty, float cardW, float cardH) {
         if (pg.counters().isEmpty()) return;
-        float ph = 15 * s, py = ty + cardH - ph - 3 * s;
-        int shown = 0, more = 0;
+        // Chips up the left edge from the bottom: first what the card has been given (flying,
+        // trample...), in gold, then its counters, each in its own colour.
+        List<String> texts = new ArrayList<>(), shorts = new ArrayList<>();
+        List<Color> fills = new ArrayList<>();
+        for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
+            if (!c.getKey().startsWith(View.GRANTED)) continue;
+            String ability = c.getKey().substring(View.GRANTED.length());
+            texts.add(ability); shorts.add(shortAbility(ability)); fills.add(COUNTER_KEYWORD);
+        }
         for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
             String low = c.getKey().toLowerCase();
-            if (low.contains("loyal") || low.contains("defen")) continue;
-            if (shown == 2 || py < ty + cardH * 0.3f) { more++; continue; }
-            String text = counterName(c.getKey()) + " " + c.getValue();
-            float pw2 = Math.min(cardW * 0.72f, new GlyphLayout(smallBold, text).width + 10 * s);
-            if (pw2 < new GlyphLayout(smallBold, text).width + 6 * s) {               // no room for the name on a small card: the number alone
-                text = String.valueOf(c.getValue());
+            if (c.getKey().startsWith(View.GRANTED) || low.contains("loyal") || low.contains("defen")) continue;
+            texts.add(counterName(c.getKey()) + " \u00d7" + c.getValue()); shorts.add("\u00d7" + c.getValue()); fills.add(counterColor(c.getKey()));
+        }
+        float ph = 15 * s, py = ty + cardH - ph - 3 * s;
+        int shown = 0;
+        for (; shown < texts.size(); shown++) {
+            if (shown == 5 || py < ty + cardH * 0.25f) break;
+            String text = texts.get(shown);
+            float pw2 = Math.min(cardW * 0.78f, new GlyphLayout(smallBold, text).width + 10 * s);
+            if (pw2 < new GlyphLayout(smallBold, text).width + 6 * s) {               // no room on a small card: the short form, in the same colour
+                text = shorts.get(shown);
                 pw2 = Math.max(18 * s, new GlyphLayout(smallBold, text).width + 10 * s);
             }
-            rrOver(tx + 3 * s, py, pw2, ph, 6 * s, Color.valueOf("3b2f63"));
-            line(smallBold, text, tx + 3 * s, py + 1 * s, pw2, LIGHT, Align.center);
+            Color fill = fills.get(shown);
+            rrOver(tx + 3 * s, py, pw2, ph, 6 * s, fill);
+            line(smallBold, text, tx + 3 * s, py + 1 * s, pw2, fill == COUNTER_KEYWORD ? INK : LIGHT, Align.center);
             py -= ph + 2 * s;
-            shown++;
         }
-        if (more > 0) {
-            rrOver(tx + 3 * s, py, 24 * s, ph, 6 * s, Color.valueOf("3b2f63"));
-            line(smallBold, "+" + more, tx + 3 * s, py + 1 * s, 24 * s, LIGHT, Align.center);
+        if (shown < texts.size()) {
+            String text = "+" + (texts.size() - shown);
+            float pw2 = new GlyphLayout(smallBold, text).width + 10 * s;
+            rrOver(tx + 3 * s, py, pw2, ph, 6 * s, COUNTER_OTHER);
+            line(smallBold, text, tx + 3 * s, py + 1 * s, pw2, LIGHT, Align.center);
         }
+    }
+
+    /** A given ability in a few letters, for cards too narrow for the word. */
+    private static String shortAbility(String ability) {
+        return switch (ability.toLowerCase()) {
+            case "flying" -> "Fly"; case "first strike" -> "1st"; case "double strike" -> "Dbl"; case "deathtouch" -> "Dth";
+            case "lifelink" -> "Life"; case "trample" -> "Trm"; case "vigilance" -> "Vig"; case "reach" -> "Rch"; case "menace" -> "Men";
+            case "haste" -> "Hst"; case "hexproof" -> "Hex"; case "indestructible" -> "Ind"; case "defender" -> "Def"; case "shroud" -> "Shr";
+            case "infect" -> "Inf";
+            default -> ability.length() > 4 ? ability.substring(0, 4) : ability;
+        };
+    }
+
+    static final Color COUNTER_PLUS = Color.valueOf("2a8f52"), COUNTER_MINUS = Color.valueOf("b8433a"), COUNTER_CHARGE = Color.valueOf("3573c4"),
+            COUNTER_KEYWORD = Color.valueOf("e0b84a"), COUNTER_OTHER = Color.valueOf("4f5561"), COUNTER_POISON = Color.valueOf("7a4fb5");
+    private static final Set<String> KEYWORD_COUNTERS = Set.of("flying", "first strike", "double strike", "deathtouch", "lifelink", "trample",
+            "vigilance", "reach", "menace", "haste", "hexproof", "indestructible", "shield", "stun", "finality", "decayed");
+    private static final Set<String> CHARGE_COUNTERS = Set.of("charge", "energy", "storage", "time", "fade", "age", "verse", "lore", "oil", "quest", "level", "experience", "ticket");
+
+    /** Green for +1/+1, red for -1/-1, blue for counters that are spent or counted up, gold for ones that grant an ability, grey for the rest. */
+    static Color counterColor(String raw) {
+        String n = counterName(raw).toLowerCase();
+        if (n.equals("+1/+1")) return COUNTER_PLUS;
+        if (n.equals("-1/-1")) return COUNTER_MINUS;
+        if (n.equals("poison") || n.equals("rad")) return COUNTER_POISON;
+        if (KEYWORD_COUNTERS.contains(n)) return COUNTER_KEYWORD;
+        if (CHARGE_COUNTERS.contains(n)) return COUNTER_CHARGE;
+        if (n.matches("[+-]\\d+/[+-]\\d+")) return n.startsWith("+") ? COUNTER_PLUS : COUNTER_MINUS;
+        return COUNTER_OTHER;
+    }
+
+    /** A card's printed power and toughness, or null when it has none or they are not plain numbers ("*"). */
+    static int[] printedSize(View.CardInfo ci) {
+        if (ci == null || ci.stats() == null) return null;
+        String[] parts = ci.stats().split("/");
+        if (parts.length != 2) return null;
+        try { return new int[]{Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim())}; }
+        catch (NumberFormatException e) { return null; }
+    }
+
+    /** Green when a creature is bigger than printed, red when smaller, otherwise the colour given. */
+    static Color sizeColor(PermanentGroup pg, View.CardInfo ci, Color same) {
+        int[] printed = printedSize(ci);
+        if (printed == null) return same;
+        int now = pg.power() + pg.toughness(), was = printed[0] + printed[1];
+        return now > was ? LIFE_UP : now < was ? LIFE_DOWN : same;
+    }
+
+    /**
+     * Where a creature's size comes from, and every counter on it by its full name: the lines
+     * shown with the large card when the pointer is on it.
+     */
+    static List<String> sizeLines(PermanentGroup pg, View.CardInfo ci) {
+        List<String> out = new ArrayList<>();
+        int[] printed = printedSize(ci);
+        boolean creature = ci != null && ci.typeLine() != null && ci.typeLine().contains("Creature") || pg.power() != 0 || pg.toughness() != 0;
+        int plus = 0, minus = 0;
+        for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
+            String n = counterName(c.getKey());
+            if (n.equals("+1/+1")) plus = c.getValue(); else if (n.equals("-1/-1")) minus = c.getValue();
+        }
+        if (creature && printed != null && (pg.power() != printed[0] || pg.toughness() != printed[1] || plus > 0 || minus > 0)) {
+            out.add("Printed " + printed[0] + "/" + printed[1]);
+            if (plus > 0) out.add("+1/+1 counters \u00d7" + plus + ":  +" + plus + "/+" + plus);
+            if (minus > 0) out.add("-1/-1 counters \u00d7" + minus + ":  -" + minus + "/-" + minus);
+            int otherP = pg.power() - printed[0] - plus + minus, otherT = pg.toughness() - printed[1] - plus + minus;
+            if (otherP != 0 || otherT != 0) out.add("Other effects:  " + (otherP >= 0 ? "+" : "") + otherP + "/" + (otherT >= 0 ? "+" : "") + otherT);
+            out.add("Now " + pg.power() + "/" + pg.toughness());
+        }
+        List<String> gained = new ArrayList<>();
+        for (String key : pg.counters().keySet()) if (key.startsWith(View.GRANTED)) gained.add(key.substring(View.GRANTED.length()));
+        if (!gained.isEmpty()) out.add("Given: " + String.join(", ", gained));
+        for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
+            String n = counterName(c.getKey());
+            if (c.getKey().startsWith(View.GRANTED) || n.equals("+1/+1") || n.equals("-1/-1")) continue;
+            out.add(n + " counters \u00d7" + c.getValue());
+        }
+        return out;
     }
 
     /** Auras and Equipment by the group they sit on, for this frame. They are drawn tucked under it, not in the row. */
@@ -1900,7 +2099,7 @@ public final class TableApp extends ApplicationAdapter {
             if (ci != null && ci.typeLine() != null && (ci.typeLine().contains("Planeswalker") || ci.typeLine().contains("Battle"))) {
                 for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
                     String n = c.getKey().toLowerCase();
-                    if (n.contains("loyal") || n.contains("defen")) points = String.valueOf(c.getValue());
+                    if (!c.getKey().startsWith(View.GRANTED) && (n.contains("loyal") || n.contains("defen"))) points = String.valueOf(c.getValue());
                 }
                 if (points == null) points = "0";
             }
@@ -1915,7 +2114,7 @@ public final class TableApp extends ApplicationAdapter {
                 // and only over the art, never over the name or the bottom line.
                 image(pic, tx, ty, cardW, cardH, pg.tapped() ? 0.72f : 1f);
                 float py = ty + cardH * 0.46f;
-                if (creature && (ci == null || !live.equals(ci.stats()))) py = pill(tx + cardW - 3 * s, py, live, cardW, true);
+                if (creature && (ci == null || !live.equals(ci.stats()))) py = sizePill(tx + cardW - 3 * s, py, live, cardW, sizeColor(pg, ci, LIGHT));
                 if (!mark.isBlank()) pill(tx + cardW - 3 * s, py, mark.trim(), cardW, true);
                 if (badge) pill(tx + cardW - 3 * s, ty + cardH * 0.16f, "\u00d7" + pg.count(), cardW, false);
                 if (pg.token() && cardImages.isCopyArt(pg.cardKey())) {      // a copy wears the real card's picture: say what it is
@@ -1927,7 +2126,8 @@ public final class TableApp extends ApplicationAdapter {
                 float top = ty + 4 * s + (badge ? 16 * s : 0);
                 float by = ty + cardH - small.getLineHeight() - 2 * s;
                 wrap(small, pg.name(), ix, top, iw, Math.max(small.getLineHeight(), by - top - 2 * s), INK);
-                if (creature) line(smallBold, live, ix, by, iw, INK, Align.right);
+                if (creature && sizeColor(pg, ci, null) != null) sizePill(tx + cardW - 3 * s, ty + cardH - 19 * s, live, cardW, sizeColor(pg, ci, LIGHT));   // changed from printed: in colour
+                else if (creature) line(smallBold, live, ix, by, iw, INK, Align.right);
                 else if (points != null) {
                     float pw2 = Math.max(22 * s, new GlyphLayout(bold, points).width + 12 * s), ph = 20 * s;
                     rr(tx + cardW - pw2 - 3 * s, ty + cardH - ph - 3 * s, pw2, ph, 6 * s, INK);
@@ -1978,6 +2178,14 @@ public final class TableApp extends ApplicationAdapter {
         rrOver(right - pw, y, pw, ph, 8 * s, new Color(INK.r, INK.g, INK.b, 0.92f));
         line(smallBold, text, right - pw, y + 2.5f * s, pw, LIGHT, Align.center);
         return upward ? y - ph - 2 * s : y + ph + 2 * s;
+    }
+
+    /** A creature's size on a dark pill, in the colour that says whether it is bigger or smaller than printed. */
+    private float sizePill(float right, float y, String text, float maxW, Color ink) {
+        float pw = Math.min(maxW - 6 * s, new GlyphLayout(smallBold, text).width + 12 * s), ph = 16 * s;
+        rrOver(right - pw, y, pw, ph, 8 * s, new Color(INK.r, INK.g, INK.b, 0.92f));
+        line(smallBold, text, right - pw, y + 2.5f * s, pw, ink, Align.center);
+        return y - ph - 2 * s;
     }
 
     private static String shortType(String typeLine) {
@@ -2163,6 +2371,8 @@ public final class TableApp extends ApplicationAdapter {
                 button(x, y, cw, 34 * s, "Stop passing", false, () -> link.setAutoPass(View.AutoPass.OFF));
                 y += 42 * s;
             }
+        } else if (p.kind() == View.PromptKind.CHOOSE_NUMBER && p.choices().isEmpty()) {
+            y = numberEntry(link, p, x, y, cw);
         } else if (p.kind() == View.PromptKind.SHOW) {
             // Something to read, not to answer: plain lines, and one button to go on.
             y += wrap(normal, p.text(), x, y, cw, 150 * s, LIGHT) + 6 * s;
@@ -2291,6 +2501,32 @@ public final class TableApp extends ApplicationAdapter {
     }
 
     /** The whole card, large, next to the mouse: the only place card text has to be readable. */
+    /**
+     * What the large card cannot show, in a box under it (above it when there is no room below):
+     * its state, where its size comes from, and its counters by name.
+     */
+    private void detailBox(float x, float y, float zw, float cardH, PermanentGroup pg, View.CardInfo ci, String live, String state) {
+        List<String> lines = new ArrayList<>();
+        List<String> size = pg == null ? List.of() : sizeLines(pg, ci);
+        boolean sizeSaysNow = !size.isEmpty() && size.stream().anyMatch(l -> l.startsWith("Now "));
+        String first = (pg != null && !live.isEmpty() && !live.equals(ci.stats()) && !sizeSaysNow ? "Now " + live + "   " : "") + state;
+        if (!first.isBlank()) lines.add(first.trim());
+        lines.addAll(size);
+        if (lines.isEmpty()) return;
+        float lh = smallBold.getLineHeight() + 3 * s, bh = lines.size() * lh + 12 * s;
+        float by = y + cardH + 6 * s;
+        if (by + bh > h - 4 * s) by = y - bh - 6 * s;
+        if (by < 4 * s) return;
+        rr(x, by, zw, bh, 8 * s, INK);
+        float ly = by + 7 * s;
+        for (String l : lines) {
+            Color c = l.startsWith("Now ") && pg != null ? sizeColor(pg, ci, LIGHT) : l.startsWith("Printed") || l.startsWith("Other") ? DIM
+                    : l.startsWith("Given: ") ? COUNTER_KEYWORD : LIGHT;
+            line(smallBold, l, x + 10 * s, ly, zw - 20 * s, c, Align.left);
+            ly += lh;
+        }
+    }
+
     private void popup() {
         if (dragging) return;                                   // not while a hand card is being moved
         Hit hit = null;
@@ -2322,13 +2558,10 @@ public final class TableApp extends ApplicationAdapter {
             ringed(x, y, zw, ih, 10 * s, INK, INK, 3 * s);
             image(pic, x, y, zw, ih, 1f);
             // What the picture cannot show goes in a strip under it, not over it.
-            String under = (pg != null && !live.isEmpty() && !live.equals(ci.stats()) ? "Now " + live + "   " : "") + state;
-            if (!under.isBlank() && y + ih + 30 * s < h) {
-                rr(x, y + ih + 6 * s, zw, 24 * s, 8 * s, INK);
-                line(smallBold, under.trim(), x + 10 * s, y + ih + 12 * s, zw - 20 * s, LIGHT, Align.left);
-            }
+            detailBox(x, y, zw, ih, pg, ci, live, state);
             return;
         }
+        if (pg != null && !sizeLines(pg, ci).isEmpty()) detailBox(x, y, zw, zh, pg, ci, "", "");
         ringed(x, y, zw, zh, 10 * s, tint(ci), INK, 3 * s);
         float ix = x + 10 * s, iw = zw - 20 * s, ty = y + 9 * s;
         float costW = ci.manaCost().isEmpty() ? 0 : ci.manaCost().length() * 12 * s + 10 * s;
@@ -2365,6 +2598,7 @@ public final class TableApp extends ApplicationAdapter {
             }
             return;
         }
+        if (focus != null && focus.startsWith("number-") && key == Input.Keys.ENTER && numberSubmit != null) { numberSubmit.run(); return; }
         if (focus != null) {
             if (key == Input.Keys.ESCAPE || key == Input.Keys.ENTER) focus = null;
             else if (key == Input.Keys.V && (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT))) {
