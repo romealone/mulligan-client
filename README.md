@@ -32,7 +32,7 @@ anywhere, and start Mulligan. Java is inside the download; nothing has to be ins
 |----------|------|-------|
 | Windows | `Mulligan-windows.zip` | `Mulligan\Mulligan.exe` |
 | macOS (Apple silicon) | `Mulligan-mac-arm64.zip` | `Mulligan.app` |
-| Linux, Steam Deck | `Mulligan-linux.tar.gz` | `Mulligan/bin/Mulligan` |
+| Linux, Steam Deck | `Mulligan-linux.tar.gz` | `Mulligan/bin/Mulligan` (run `Mulligan/add-to-menu.sh` once to put it in the applications menu) |
 
 **The first start** tells you what is still missing and asks before fetching it: the Forge
 rules engine (about 310 MB to download, once). It is downloaded from Forge's own release

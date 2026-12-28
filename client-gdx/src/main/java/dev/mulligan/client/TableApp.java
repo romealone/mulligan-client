@@ -179,6 +179,7 @@ public final class TableApp extends ApplicationAdapter {
     // ---- lifecycle ----------------------------------------------------------------------------
 
     @Override public void create() {
+        MacDock.useAppIcon(services.dataDir());
         startFrameWatch();
         cam = new OrthographicCamera();
         shapes = new ShapeRenderer();

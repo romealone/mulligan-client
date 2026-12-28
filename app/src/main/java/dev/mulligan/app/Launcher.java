@@ -287,6 +287,9 @@ public final class Launcher {
                 bar.setString("");
                 panel.add(bar, java.awt.BorderLayout.CENTER);
                 panel.add(new javax.swing.JLabel("This happens only once. Closing this window stops the set-up."), java.awt.BorderLayout.SOUTH);
+                try (java.io.InputStream icon = Launcher.class.getResourceAsStream("/icons/icon-256.png")) {
+                    if (icon != null) frame.setIconImage(javax.imageio.ImageIO.read(icon));
+                } catch (Exception ignored) { }
                 frame.setContentPane(panel);
                 frame.setDefaultCloseOperation(javax.swing.JFrame.EXIT_ON_CLOSE);
                 frame.pack();

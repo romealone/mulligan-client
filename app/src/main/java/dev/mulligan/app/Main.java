@@ -260,6 +260,8 @@ public final class Main {
 
         Lwjgl3ApplicationConfiguration cfg = new Lwjgl3ApplicationConfiguration();
         cfg.setTitle("Mulligan");
+        // The window's own icon (title bar, taskbar) on Windows and Linux. A Mac takes it from the app instead; see MacDock.
+        cfg.setWindowIcon(com.badlogic.gdx.Files.FileType.Classpath, "icons/icon-256.png", "icons/icon-128.png", "icons/icon-48.png", "icons/icon-32.png", "icons/icon-16.png");
         cfg.setWindowedMode(1280, 800);
         cfg.setResizable(true);
         cfg.useVsync(true);
