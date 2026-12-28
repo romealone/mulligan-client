@@ -1917,7 +1917,7 @@ public final class TableApp extends ApplicationAdapter {
         // Counters: a row of coloured circles along the bottom left, each with its number, one
         // colour per kind of counter. +1/+1 and -1/-1 counters say what they add up to ("+2/+2").
         // What the card has been given (flying, trample...) is written out in gold above them.
-        float d = 17 * s, gap = 2 * s, left = tx + 3 * s, rowY = ty + cardH - d - 3 * s;
+        float d = 14 * s, gap = 2 * s, left = tx + 3 * s, rowY = ty + cardH - d - 3 * s;
         float rowRight = tx + cardW * 0.66f;                      // the bottom right corner belongs to the card's size
         float cx = left;
         Set<Color> used = new HashSet<>();
@@ -1930,7 +1930,7 @@ public final class TableApp extends ApplicationAdapter {
             int n = c.getValue();
             String text = name.equals("+1/+1") ? "+" + n + "/+" + n : name.equals("-1/-1") ? "-" + n + "/-" + n : String.valueOf(n);
             Color fill = circleColor(c.getKey(), used);
-            float cw2 = Math.max(d, new GlyphLayout(smallBold, text).width + 9 * s);
+            float cw2 = Math.max(d, new GlyphLayout(smallBold, text).width + 7 * s);
             if (cx + cw2 > rowRight && cx > left) { cx = left; rowY -= d + gap; }              // next row up
             if (rowY < ty + cardH * 0.3f) { hidden++; continue; }
             rrOver(cx, rowY, cw2, d, d / 2f, fill);
@@ -1940,7 +1940,7 @@ public final class TableApp extends ApplicationAdapter {
         }
         if (hidden > 0) {
             String text = "+" + hidden;
-            float cw2 = Math.max(d, new GlyphLayout(smallBold, text).width + 9 * s);
+            float cw2 = Math.max(d, new GlyphLayout(smallBold, text).width + 7 * s);
             rrOver(cx, Math.max(rowY, ty + cardH * 0.3f), cw2, d, d / 2f, COUNTER_OTHER);
             line(smallBold, text, cx, Math.max(rowY, ty + cardH * 0.3f) + (d - smallBold.getLineHeight()) / 2f + 0.5f * s, cw2, LIGHT, Align.center);
         }
@@ -2225,7 +2225,9 @@ public final class TableApp extends ApplicationAdapter {
                 // and only over the art, never over the name or the bottom line.
                 image(pic, tx, ty, cardW, cardH, pg.tapped() ? 0.72f : 1f);
                 float py = ty + cardH * 0.46f;
-                if (creature && (ci == null || !live.equals(ci.stats()))) py = sizePill(tx + cardW - 3 * s, py, live, cardW, sizeColor(pg, ci, LIGHT));
+                // A size that differs from the printed one is written over the printed box in the
+                // bottom right corner, so the card never shows two different sizes.
+                if (creature && (ci == null || !live.equals(ci.stats()))) sizeOverPrinted(tx, ty, cardW, cardH, live, sizeColor(pg, ci, LIGHT));
                 if (!mark.isBlank()) pill(tx + cardW - 3 * s, py, mark.trim(), cardW, true);
                 if (badge) pill(tx + cardW - 3 * s, ty + cardH * 0.16f, "\u00d7" + pg.count(), cardW, false);
                 if (pg.token() && cardImages.isCopyArt(pg.cardKey())) {      // a copy wears the real card's picture: say what it is
@@ -2292,6 +2294,16 @@ public final class TableApp extends ApplicationAdapter {
     }
 
     /** A creature's size on a dark pill, in the colour that says whether it is bigger or smaller than printed. */
+    /** Covers the size printed on a card picture with the size the creature has now. */
+    private void sizeOverPrinted(float tx, float ty, float cardW, float cardH, String text, Color ink) {
+        float pw = Math.max(cardW * 0.27f, Math.min(cardW - 6 * s, new GlyphLayout(smallBold, text).width + 10 * s));
+        float ph = Math.max(cardH * 0.075f, 15 * s);
+        float right = tx + cardW - Math.max(2 * s, cardW * 0.04f);
+        float y = Math.min(ty + cardH - ph - 1 * s, ty + cardH * 0.921f - ph / 2f);      // the printed box sits just above the bottom edge
+        rrOver(right - pw, y, pw, ph, 5 * s, INK);
+        line(smallBold, text, right - pw, y + (ph - smallBold.getLineHeight()) / 2f + 0.5f * s, pw, ink, Align.center);
+    }
+
     private float sizePill(float right, float y, String text, float maxW, Color ink) {
         float pw = Math.min(maxW - 6 * s, new GlyphLayout(smallBold, text).width + 12 * s), ph = 16 * s;
         rrOver(right - pw, y, pw, ph, 8 * s, new Color(INK.r, INK.g, INK.b, 0.92f));
@@ -2680,7 +2692,7 @@ public final class TableApp extends ApplicationAdapter {
         String live = pg != null && (pg.power() != 0 || pg.toughness() != 0) ? pg.power() + "/" + pg.toughness() : ci.stats();
         String state = pg == null ? "" : ((pg.count() > 1 ? pg.count() + " of these  " : "") + (pg.tapped() ? "tapped  " : "")
                 + (pg.attacking() ? "attacking  " : "") + (pg.blocking() ? "blocking  " : "")
-                + (pg.summoningSick() ? "just arrived  " : "") + (pg.damage() > 0 ? pg.damage() + " damage" : "")).trim();
+                + (pg.summoningSick() ? "summoning sick  " : "") + (pg.damage() > 0 ? pg.damage() + " damage" : "")).trim();
         com.badlogic.gdx.graphics.Texture pic = cardImages.get(hit.cardKey(), CardImages.Size.NORMAL);
         if (pic == null) pic = cardImages.enabled() ? cardImages.get(hit.cardKey(), CardImages.Size.SMALL) : null;   // a small picture while the large one loads
         rr(x - 1 * s, y + 5 * s, zw + 8 * s, zh + 6 * s, 14 * s, SHADE);      // soft shadow
