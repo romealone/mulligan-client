@@ -1391,6 +1391,14 @@ public final class TableApp extends ApplicationAdapter {
         return y + 38 * s;
     }
 
+    /** The card a choice stands for, if it is one this player can look up; else null. */
+    private String cardOf(Choice c) {
+        if (c == null || c.objectId() == null || c.label() == null) return null;
+        String name = c.label();
+        for (String lead : new String[]{SELECTED, "Tap for mana: ", "Take back mana: "}) if (name.startsWith(lead)) name = name.substring(lead.length());
+        return cardResolver.apply(name) == null ? null : name;
+    }
+
     /** In front of a choice the host says is already picked (see the host's TableWords.SELECTED). */
     static final String SELECTED = "Selected: ";
 
@@ -2377,6 +2385,12 @@ public final class TableApp extends ApplicationAdapter {
         else text = p.text().replace(" || ", " ") + (single(p) ? "" : "  (" + picked.size() + " picked, need "
                 + (p.min() == p.max() ? p.min() : p.min() + " to " + p.max()) + ")");
         float left = x + 10 * s;
+        if (p == null && !u.finished() && passingAhead(u) && !conceded) {
+            // Passing ahead, with the panel hidden: the way to stop has to be here too.
+            float dw = new GlyphLayout(bold, "Stop passing").width + 28 * s;
+            bx -= dw + 5 * s;
+            button(bx, y, dw, sh, "Stop passing", false, () -> link.setAutoPass(View.AutoPass.OFF));
+        }
         if (p != null && !u.finished() && p.kind() == View.PromptKind.SHOW) {
             // Something to read: the list is in the panel; here, what it is and the way on.
             float dw = new GlyphLayout(bold, "OK").width + 28 * s;
@@ -2405,7 +2419,7 @@ public final class TableApp extends ApplicationAdapter {
             float room = bx - left - minText, natural = 0;
             for (int i = 0; i < list.size(); i++) {
                 Choice c = p.choices().get(list.get(i));
-                String label = (i < 9 ? (i + 1) + " " : "") + (c.seat() != null ? "Player: " + c.label() : c.label());
+                String label = c.seat() != null ? "Player: " + c.label() : c.label();
                 widths[i] = new GlyphLayout(bold, label).width + 28 * s;
                 natural += widths[i] + 5 * s;
             }
@@ -2420,7 +2434,9 @@ public final class TableApp extends ApplicationAdapter {
             for (int i = 0; i < fitted; i++) {
                 final int k = list.get(i);
                 Choice c = p.choices().get(k);
-                String label = (i < 9 ? (i + 1) + " " : "") + (c.seat() != null ? "Player: " + c.label() : c.label());
+                String label = c.seat() != null ? "Player: " + c.label() : c.label();
+                String asCard = cardOf(c);
+                if (asCard != null) hits.add(new Hit(cx, y, widths[i], sh, null, asCard, null));
                 button(cx, y, widths[i], sh, label, isPicked(p, k), () -> choose(link, p, List.of(k)));
                 cx += widths[i] + 5 * s;
             }
@@ -2520,7 +2536,8 @@ public final class TableApp extends ApplicationAdapter {
                 boolean on = isPicked(p, k);
                 String label = c.seat() != null ? "Player: " + c.label() : c.label();
                 if (ordering && on) label = "(" + ordinal(picked.indexOf(k) + 1) + ") " + label;
-                String shown = (n < 9 ? (n + 1) + "  " : "") + label;
+                String shown = label;
+                String asCard = cardOf(c);                                   // a card: pointing at its button shows it large
                 // A long choice (a whole triggered ability) is written out in full on a taller button:
                 // cut short, two different abilities can read exactly the same.
                 if (new GlyphLayout(bold, shown).width > cw - 24 * s) {
@@ -2529,9 +2546,11 @@ public final class TableApp extends ApplicationAdapter {
                     boolean hot = over(x, y, cw, tall);
                     ringed(x, y, cw, tall, 6 * s, on ? wash(CHOSEN, hot ? 0.46f : 0.36f) : hot ? BUTTON_HOT : BUTTON, on ? CHOSEN : null, 2.5f * s);
                     wrap(bold, shown, x + 12 * s, y + 9 * s, cw - 24 * s, th + 2 * s, LIGHT);
+                    if (asCard != null) hits.add(new Hit(x, y, cw, tall, null, asCard, null));
                     hits.add(new Hit(x, y, cw, tall, () -> choose(link, p, List.of(k)), null, null));
                     y += tall + 5 * s;
                 } else {
+                    if (asCard != null) hits.add(new Hit(x, y, cw, bh, null, asCard, null));
                     button(x, y, cw, bh, shown, on, () -> choose(link, p, List.of(k)));
                     if (on && !ordering) {                                  // and says so, at the right-hand end
                         float tw = new GlyphLayout(smallBold, "Picked").width + 16 * s;

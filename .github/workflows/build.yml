@@ -77,6 +77,7 @@ jobs:
           run GrantedCheck "$FORGE" /tmp/mulligan-data $T/rancor-test.dck $T/lands-test.dck
           run RevealHandCheck asked "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/porttown-test.dck
           run RevealHandCheck passing "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/porttown-test.dck
+          run ChoiceCardsCheck "$FORGE" /tmp/mulligan-data $T/anticipate-test.dck $T/lands-test.dck
 
       - uses: actions/upload-artifact@v4
         with:
