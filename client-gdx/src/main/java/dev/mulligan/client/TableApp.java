@@ -2019,9 +2019,12 @@ public final class TableApp extends ApplicationAdapter {
             float dw = 64 * s;
             bx -= dw + 5 * s;
             button(bx, y, dw, sh, "OK", false, () -> link.respond(p.promptId(), List.of()));
-            StringBuilder names = new StringBuilder(p.text()).append(": ");
-            for (int i = 0; i < p.choices().size(); i++) names.append(i == 0 ? "" : ", ").append(p.choices().get(i).label());
-            text = names.toString();
+            if (p.text().endsWith(".")) text = p.text();          // a whole sentence that already names the cards
+            else {
+                StringBuilder names = new StringBuilder(p.text()).append(": ");
+                for (int i = 0; i < p.choices().size(); i++) names.append(i == 0 ? "" : ", ").append(p.choices().get(i).label());
+                text = names.toString();
+            }
         } else if (p != null && !u.finished()) {
             if (!single(p)) {
                 boolean ok = picked.size() >= p.min() && picked.size() <= p.max();
@@ -2105,7 +2108,14 @@ public final class TableApp extends ApplicationAdapter {
             for (int n = 0; n < Math.min(room, p.choices().size()); n++) {
                 Choice c = p.choices().get(n);
                 boolean heading = c.objectId() == null && c.label() != null && c.label().endsWith(":");
-                y += line(heading ? small : normal, heading ? c.label() : "\u2022  " + c.label(), x + (heading ? 0 : 6 * s), y, cw - 6 * s, heading ? DIM : LIGHT, Align.left) + 3 * s;
+                // A card's name: pointing at it (or clicking it) shows the card large, like any card on the table.
+                boolean isCard = !heading && c.objectId() != null && c.label() != null && cardResolver.apply(c.label()) != null;
+                if (isCard) {
+                    boolean hot = over(x, y - 1 * s, cw, lh);
+                    if (hot) rr(x, y - 2 * s, cw, lh, 4 * s, BUTTON);
+                    hits.add(new Hit(x, y - 1 * s, cw, lh, null, c.label(), null));
+                }
+                y += line(heading ? small : normal, heading ? c.label() : "\u2022  " + c.label(), x + (heading ? 0 : 6 * s), y, cw - 6 * s, heading ? DIM : isCard ? SELECT : LIGHT, Align.left) + 3 * s;
             }
             if (p.choices().size() > room) y += line(small, "and " + (p.choices().size() - room) + " more", x, y, cw, DIM, Align.left) + 3 * s;
             y += 6 * s;
