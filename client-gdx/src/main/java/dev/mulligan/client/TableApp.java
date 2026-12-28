@@ -744,7 +744,7 @@ public final class TableApp extends ApplicationAdapter {
 
     private static final java.util.regex.Pattern LOSES_LIFE = java.util.regex.Pattern.compile("\\blose(s)? \\d+ life\\b"),
             GAINS_LIFE = java.util.regex.Pattern.compile("\\bgain(s)? \\d+ life\\b"),
-            REVEALS = java.util.regex.Pattern.compile("(?i)\\breveal(s|ed)?\\b|searched their library for");
+            REVEALS = java.util.regex.Pattern.compile("(?i)\\breveal(s|ed|ing)?\\b|searched their library for");
 
     /**
      * Red for a line in which a player loses life or is dealt damage, green for one in which a
@@ -1696,15 +1696,13 @@ public final class TableApp extends ApplicationAdapter {
     }
 
     /**
-     * What to call a library's face-up top card. "Revealed": everyone may see it. On the viewer's
-     * own library, "Only you": they alone may look. On somebody else's library the viewer only
-     * ever sees it because the game is showing it to them at that moment (a reveal, a card that
-     * has them look), so it says "Shown to you", not "Only you", which read as if they were
-     * seeing something meant for its owner.
+     * What to call a library's face-up top card. On somebody else's library the viewer only ever
+     * sees it because it is being revealed, so it always says "Revealed" there. On the viewer's
+     * own library it says "Revealed" when everyone may see it and "Only you" when they alone may look.
      */
     private String libraryTopTag(View.Player pl) {
-        if (pl.libraryTopPublic()) return "Revealed";
-        return pl.seat() == mySeat ? "Only you" : "Shown to you";
+        if (pl.libraryTopPublic() || pl.seat() != mySeat) return "Revealed";
+        return "Only you";
     }
 
     /** Graveyard or exile: the top card and how many there are, or a faint outline when empty. */
