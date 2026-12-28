@@ -568,12 +568,13 @@ final class Menus {
         y += bh + gap;
         y = item(x, y, bw, bh, gap, "Decks", "build, import, edit", () -> open(Screen.DECKS));
         float half = (bw - gap) / 2f;
-        ui.button(x, y, half, bh, updates.state() == Updates.State.AVAILABLE ? "Settings  \u00b7  update ready" : "Settings", false, () -> open(Screen.SETTINGS));
+        ui.button(x, y, half, bh, "Settings", false, () -> open(Screen.SETTINGS));
         ui.button(x + half + gap, y, half, bh, "How to play", false, () -> open(Screen.HELP));
         y += bh + gap;
         ui.button(x, y, half, bh, "Open decks folder", false, this::openFolder);
         ui.button(x + half + gap, y, half, bh, "Quit", false, () -> Gdx.app.exit());
-        y += bh + gap + 18 * s;
+        y += bh + gap;
+        y = updateButton(x, y, bw, bh) + 10 * s;
 
         ui.line(ui.smallBold, "COMING LATER", x + 2 * s, y, bw, TableApp.DIM, Align.left);
         y += 20 * s;
@@ -584,6 +585,37 @@ final class Menus {
         if (!notice.isEmpty()) ui.line(ui.normal, notice, 20 * s, ui.h - 60 * s, ui.w - 40 * s, TableApp.SELECT, Align.center);
         ui.line(ui.small, "Decks folder: " + services.decksDir().toAbsolutePath(), 20 * s, ui.h - 40 * s, ui.w - 40 * s, TableApp.DIM, Align.center);
         ui.line(ui.small, "Unofficial fan project. Not approved or endorsed by Wizards of the Coast.", 20 * s, ui.h - 22 * s, ui.w - 40 * s, TableApp.DIM, Align.center);
+    }
+
+    /**
+     * The update button: greyed "You have the newest version" when there is nothing to fetch,
+     * "Download the newest update and restart" when there is. The app looks once as it starts.
+     * Returns the y below it.
+     */
+    private float updateButton(float x, float y, float bw, float bh) {
+        float s = ui.s;
+        Updates.State us = updates.state();
+        if (!Updates.possible()) {            // started from the project folder: that copy is updated there
+            ui.button(x, y, bw, bh, "Updates: this copy runs from the project folder", false, null);
+            return y + bh;
+        }
+        Runnable install = () -> updates.install(() -> {
+            try { Updates.startAgain(); com.badlogic.gdx.Gdx.app.postRunnable(() -> com.badlogic.gdx.Gdx.app.exit()); }
+            catch (Exception e) { notice = "Could not start again: " + e.getMessage(); }
+        });
+        switch (us) {
+            case AVAILABLE -> ui.button(x, y, bw, bh, "Download the newest update and restart", false, install, true);
+            case CURRENT -> ui.button(x, y, bw, bh, "You have the newest version", false, null);          // greyed: nothing to do
+            case CHECKING -> ui.button(x, y, bw, bh, "Checking for updates...", false, null);
+            case DOWNLOADING -> ui.button(x, y, bw, bh, "Downloading the update...", false, null);
+            default -> ui.button(x, y, bw, bh, "Check for updates", false, updates::check);                // not checked yet, or it failed: try again
+        }
+        y += bh;
+        // Under it, small: which build this is, or why the check failed.
+        String say = us == Updates.State.FAILED || us == Updates.State.AVAILABLE ? updates.words() : Updates.runningWords();
+        y += 4 * s;
+        y += ui.wrap(ui.small, say, x + 2 * s, y, bw - 4 * s, 34 * s, us == Updates.State.FAILED ? TableApp.SELECT : TableApp.DIM);
+        return y;
     }
 
     private float item(float x, float y, float bw, float bh, float gap, String label, String note, Runnable click) {
@@ -614,31 +646,6 @@ final class Menus {
                 AI_PROFILE_LABELS, new int[]{0, 1, 2, 3, 4, 5}, aiProfile, v -> { aiProfile = v; applySettings(true); });
         y = choice(m, y, "Animations", "Short fades and flashes that show what just changed: cards arriving and leaving, damage, life totals, attacks. Off: everything changes at once.",
                 new String[]{"On", "Off"}, new int[]{1, 0}, animate ? 1 : 0, v -> { animate = v == 1; applySettings(true); });
-        // Updates: look, then fetch and start again.
-        ui.line(ui.bold, "Updates", m, y + 9 * s, 180 * s, TableApp.LIGHT, Align.left);
-        float ux = m + 190 * s;
-        Updates.State us = updates.state();
-        if (!Updates.possible()) {
-            ui.line(ui.small, "This copy was started from the project folder (" + Updates.runningWords() + "). Update it there, or use the download from GitHub, which can update itself.",
-                    ux, y + 10 * s, ui.w - ux - 30 * s, TableApp.DIM, Align.left);
-        } else {
-            float bw = 400 * s;
-            Runnable install = () -> updates.install(() -> {
-                try { Updates.startAgain(); com.badlogic.gdx.Gdx.app.postRunnable(() -> com.badlogic.gdx.Gdx.app.exit()); }
-                catch (Exception e) { notice = "Could not start again: " + e.getMessage(); }
-            });
-            switch (us) {
-                case AVAILABLE -> ui.button(ux, y, bw, 36 * s, "Download the newest update and restart", false, install, true);
-                case CURRENT -> ui.button(ux, y, bw, 36 * s, "You have the newest version", false, null);      // greyed: nothing to do
-                case CHECKING -> ui.button(ux, y, bw, 36 * s, "Checking for updates...", false, null);
-                case DOWNLOADING -> ui.button(ux, y, bw, 36 * s, "Downloading the update...", false, null);
-                default -> ui.button(ux, y, bw, 36 * s, "Check for updates", false, updates::check);            // not checked yet, or it failed: try again
-            }
-            String say = us == Updates.State.CURRENT ? Updates.runningWords()
-                    : updates.words().isEmpty() ? "You have " + Updates.runningWords() + "." : updates.words();
-            ui.wrap(ui.small, say, ux + bw + 12 * s, y + 3 * s, ui.w - ux - bw - 42 * s, 34 * s, us == Updates.State.FAILED ? TableApp.SELECT : TableApp.DIM);
-        }
-        y += 66 * s;
         String problem = ui.cardImages == null ? "" : ui.cardImages.lastProblem();
         if (images && !problem.isEmpty()) ui.line(ui.small, "Last problem getting pictures: " + problem, m + 190 * s, y - 22 * s, ui.w - m - 220 * s, TableApp.SELECT, Align.left);
     }
