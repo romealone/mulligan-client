@@ -886,7 +886,7 @@ public final class TableApp extends ApplicationAdapter {
                 List<PermanentGroup> groups = new ArrayList<>();
                 int n = 0;
                 for (PermanentGroup g : pl.battlefield()) {
-                    Map<String, Integer> c = n % 3 == 0 ? Map.of("P1P1", 2, View.GRANTED + "Flying", 1, View.GRANTED + "Trample", 1) : n % 3 == 1 ? Map.of("M1M1", 1, View.GRANTED + "Deathtouch", 1) : Map.of("Charge", 5, "P1P1", 1, "Shield", 1, "Oil", 2);
+                    Map<String, Integer> c = n % 3 == 0 ? Map.of("P1P1", 2, View.GRANTED + "Flying", 1, View.GRANTED + "Trample", 1) : n % 3 == 1 ? Map.of("M1M1", 1, View.GRANTED + "Deathtouch", 1) : Map.of("Oil", 1, "P1P1", 2, "Poison", 1, "Charge", 5);
                     boolean creature = g.power() != 0 || g.toughness() != 0;
                     int dp = n % 3 == 0 ? 3 : n % 3 == 1 ? -1 : 1;
                     groups.add(new PermanentGroup(g.groupId(), g.controllerSeat(), g.cardKey(), g.name(), g.token(), g.tapped(), g.summoningSick(), g.attacking(), g.blocking(),
@@ -1846,42 +1846,84 @@ public final class TableApp extends ApplicationAdapter {
      */
     private void counterPills(PermanentGroup pg, View.CardInfo ci, float tx, float ty, float cardW, float cardH) {
         if (pg.counters().isEmpty()) return;
-        // Chips up the left edge from the bottom: first what the card has been given (flying,
-        // trample...), in gold, then its counters, each in its own colour.
-        List<String> texts = new ArrayList<>(), shorts = new ArrayList<>();
-        List<Color> fills = new ArrayList<>();
-        for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
-            if (!c.getKey().startsWith(View.GRANTED)) continue;
-            String ability = c.getKey().substring(View.GRANTED.length());
-            texts.add(ability); shorts.add(shortAbility(ability)); fills.add(COUNTER_KEYWORD);
-        }
+        // Counters: a row of coloured circles along the bottom left, each with its number, one
+        // colour per kind of counter. +1/+1 and -1/-1 counters say what they add up to ("+2/+2").
+        // What the card has been given (flying, trample...) is written out in gold above them.
+        float d = 17 * s, gap = 2 * s, left = tx + 3 * s, rowY = ty + cardH - d - 3 * s;
+        float rowRight = tx + cardW * 0.66f;                      // the bottom right corner belongs to the card's size
+        float cx = left;
+        Set<Color> used = new HashSet<>();
+        int hidden = 0;
+        boolean any = false;
         for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
             String low = c.getKey().toLowerCase();
             if (c.getKey().startsWith(View.GRANTED) || low.contains("loyal") || low.contains("defen")) continue;
-            texts.add(counterName(c.getKey()) + " \u00d7" + c.getValue()); shorts.add("\u00d7" + c.getValue()); fills.add(counterColor(c.getKey()));
+            String name = counterName(c.getKey());
+            int n = c.getValue();
+            String text = name.equals("+1/+1") ? "+" + n + "/+" + n : name.equals("-1/-1") ? "-" + n + "/-" + n : String.valueOf(n);
+            Color fill = circleColor(c.getKey(), used);
+            float cw2 = Math.max(d, new GlyphLayout(smallBold, text).width + 9 * s);
+            if (cx + cw2 > rowRight && cx > left) { cx = left; rowY -= d + gap; }              // next row up
+            if (rowY < ty + cardH * 0.3f) { hidden++; continue; }
+            rrOver(cx, rowY, cw2, d, d / 2f, fill);
+            line(smallBold, text, cx, rowY + (d - smallBold.getLineHeight()) / 2f + 0.5f * s, cw2, bright(fill) ? INK : LIGHT, Align.center);
+            cx += cw2 + gap;
+            any = true;
         }
-        float ph = 15 * s, py = ty + cardH - ph - 3 * s;
-        int shown = 0;
-        for (; shown < texts.size(); shown++) {
-            if (shown == 5 || py < ty + cardH * 0.25f) break;
-            String text = texts.get(shown);
+        if (hidden > 0) {
+            String text = "+" + hidden;
+            float cw2 = Math.max(d, new GlyphLayout(smallBold, text).width + 9 * s);
+            rrOver(cx, Math.max(rowY, ty + cardH * 0.3f), cw2, d, d / 2f, COUNTER_OTHER);
+            line(smallBold, text, cx, Math.max(rowY, ty + cardH * 0.3f) + (d - smallBold.getLineHeight()) / 2f + 0.5f * s, cw2, LIGHT, Align.center);
+        }
+        // Given abilities, as words, stacked above the counters.
+        float ph = 15 * s, py = (any ? rowY : ty + cardH - 1 * s) - ph - 2 * s;
+        int extra = 0;
+        for (String key : pg.counters().keySet()) {
+            if (!key.startsWith(View.GRANTED)) continue;
+            if (py < ty + cardH * 0.22f) { extra++; continue; }
+            String text = key.substring(View.GRANTED.length());
             float pw2 = Math.min(cardW * 0.78f, new GlyphLayout(smallBold, text).width + 10 * s);
-            if (pw2 < new GlyphLayout(smallBold, text).width + 6 * s) {               // no room on a small card: the short form, in the same colour
-                text = shorts.get(shown);
+            if (pw2 < new GlyphLayout(smallBold, text).width + 6 * s) {               // no room on a small card: the short form
+                text = shortAbility(text);
                 pw2 = Math.max(18 * s, new GlyphLayout(smallBold, text).width + 10 * s);
             }
-            Color fill = fills.get(shown);
-            rrOver(tx + 3 * s, py, pw2, ph, 6 * s, fill);
-            line(smallBold, text, tx + 3 * s, py + 1 * s, pw2, fill == COUNTER_KEYWORD ? INK : LIGHT, Align.center);
+            rrOver(left, py, pw2, ph, 6 * s, COUNTER_KEYWORD);
+            line(smallBold, text, left, py + 1 * s, pw2, INK, Align.center);
             py -= ph + 2 * s;
         }
-        if (shown < texts.size()) {
-            String text = "+" + (texts.size() - shown);
+        if (extra > 0) {
+            String text = "+" + extra;
             float pw2 = new GlyphLayout(smallBold, text).width + 10 * s;
-            rrOver(tx + 3 * s, py, pw2, ph, 6 * s, COUNTER_OTHER);
-            line(smallBold, text, tx + 3 * s, py + 1 * s, pw2, LIGHT, Align.center);
+            rrOver(left, py, pw2, ph, 6 * s, COUNTER_KEYWORD);
+            line(smallBold, text, left, py + 1 * s, pw2, INK, Align.center);
         }
     }
+
+    /** Colours for kinds of counter that have none of their own; picked by name, and never twice on one card. */
+    private static final Color[] CIRCLE_COLOURS = {Color.valueOf("e08a2e"), Color.valueOf("1f9e9a"), Color.valueOf("d45f9b"), Color.valueOf("8a6a3b"),
+            Color.valueOf("9aa12e"), Color.valueOf("d8d3c0"), Color.valueOf("6b7280")};      // none close to the green, red, purple, blue and gold that are spoken for
+
+    /**
+     * The colour of a counter's circle. The common kinds always have the same one (green +1/+1,
+     * red -1/-1, purple poison, blue charge, gold shield and the like); any other kind gets one
+     * from a fixed set by its name, moved along if that colour is already on this card.
+     */
+    private static Color circleColor(String raw, Set<Color> used) {
+        Color own = counterColor(raw);
+        if (own != COUNTER_OTHER && own != COUNTER_CHARGE && own != COUNTER_KEYWORD && used.add(own)) return own;
+        String n = counterName(raw).toLowerCase();
+        if (n.equals("charge") && used.add(COUNTER_CHARGE)) return COUNTER_CHARGE;
+        if (n.equals("shield") && used.add(COUNTER_KEYWORD)) return COUNTER_KEYWORD;
+        int start = Math.floorMod(n.hashCode(), CIRCLE_COLOURS.length);
+        for (int i = 0; i < CIRCLE_COLOURS.length; i++) {
+            Color c = CIRCLE_COLOURS[(start + i) % CIRCLE_COLOURS.length];
+            if (used.add(c)) return c;
+        }
+        return CIRCLE_COLOURS[start];
+    }
+
+    private static boolean bright(Color c) { return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b > 0.6f; }
 
     /** A given ability in a few letters, for cards too narrow for the word. */
     private static String shortAbility(String ability) {
