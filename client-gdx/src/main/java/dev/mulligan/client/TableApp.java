@@ -870,6 +870,19 @@ public final class TableApp extends ApplicationAdapter {
                     List.of(new Choice("No blocks", null, null, null)), 1, 2, 0, 0, 0);
             return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
         }
+        if (kind.equals("selected")) {                              // one click at a time, as proliferate asks: every other permanent already picked
+            List<Choice> choices = new ArrayList<>();
+            int me = Math.max(0, u.game().viewerSeat());
+            int n = 0;
+            for (PermanentGroup pg : u.game().players().get(me).battlefield()) {
+                boolean in = n++ % 2 == 0;
+                choices.add(new Choice(in ? SELECTED + pg.name() : pg.name(), 9500L + choices.size(), pg.groupId(), null));
+            }
+            if (choices.isEmpty()) return u;
+            choices.add(0, new Choice("Select these " + (n + 1) / 2, null, null, null));
+            View.Prompt p = new View.Prompt(-78, me, View.PromptKind.CHOOSE_CARDS, "Proliferate. Choose any number of permanents and/or players.", choices, 1, 1, 0, 0, 0);
+            return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
+        }
         if (kind.equals("sacrifice")) {                             // choose among my own permanents, as Scapeshift asks
             List<Choice> choices = new ArrayList<>();
             int me = Math.max(0, u.game().viewerSeat());
@@ -1291,6 +1304,17 @@ public final class TableApp extends ApplicationAdapter {
         targetArrows(top, x, y, cw, ch);
         if (!lingering) button(x + cw + 6 * s - closeSize, y - 31 * s, closeSize, closeSize, "\u00d7", false, () -> spotlightClosed = topId);
         flush();
+    }
+
+    /** In front of a choice the host says is already picked (see the host's TableWords.SELECTED). */
+    static final String SELECTED = "Selected: ";
+
+    /** True if this choice is picked: here, in a pick-several question, or on the host, where picking goes one click at a time. */
+    private boolean isPicked(View.Prompt p, int choice) {
+        if (picked.contains(choice)) return true;
+        if (p == null || choice < 0 || choice >= p.choices().size()) return false;
+        String label = p.choices().get(choice).label();
+        return label != null && label.startsWith(SELECTED);
     }
 
     /** An arrow from the card being shown to each thing it targets: a permanent, or a player. */
@@ -1775,7 +1799,7 @@ public final class TableApp extends ApplicationAdapter {
             if (gid != null && gid == at.groupId()) cand.add(k);
         }
         int chosen = 0;
-        for (Integer c : cand) if (picked.contains(c)) chosen++;
+        for (Integer c : cand) if (isPicked(p, c)) chosen++;
         float vy = ty + cardH * (1 - TUCK), vh = cardH * TUCK;             // the part that stays visible
         boolean hot = over(tx, vy, cardW, vh);
         Color edge = chosen > 0 ? CHOSEN : !cand.isEmpty() ? SELECT : hot ? LIGHT : LINE;
@@ -1844,7 +1868,7 @@ public final class TableApp extends ApplicationAdapter {
                 }
             }
             int chosen = 0;
-            for (Integer c : cand) if (picked.contains(c)) chosen++;
+            for (Integer c : cand) if (isPicked(p, c)) chosen++;
             List<PermanentGroup> under = tuckedUnder.get(pg.groupId());
             if (under != null && !under.isEmpty()) {
                 // Attached cards go underneath, lowest first, each showing its bottom half below the one above.
@@ -1977,7 +2001,7 @@ public final class TableApp extends ApplicationAdapter {
                     if (id != null && id == card.id()) cand.add(k);
                 }
             }
-            boolean chosen = !cand.isEmpty() && picked.contains(cand.get(0));
+            boolean chosen = !cand.isEmpty() && isPicked(p, cand.get(0));
             boolean hover = over(cx, y, cw, handH);
             float cy = y - (hover || chosen ? 5 * s : 0);
             ringed(cx, cy, cw, handH, 6 * s, tint(ci),
@@ -2088,7 +2112,7 @@ public final class TableApp extends ApplicationAdapter {
                 final int k = list.get(i);
                 Choice c = p.choices().get(k);
                 String label = (i < 9 ? (i + 1) + " " : "") + (c.seat() != null ? "Player: " + c.label() : c.label());
-                button(cx, y, widths[i], sh, label, picked.contains(k), () -> choose(link, p, List.of(k)));
+                button(cx, y, widths[i], sh, label, isPicked(p, k), () -> choose(link, p, List.of(k)));
                 cx += widths[i] + 5 * s;
             }
             bx -= total;
@@ -2181,7 +2205,7 @@ public final class TableApp extends ApplicationAdapter {
             for (int n = listScroll; n < Math.min(listed.size(), listScroll + room); n++) {
                 final int k = listed.get(n);
                 Choice c = p.choices().get(k);
-                boolean on = picked.contains(k);
+                boolean on = isPicked(p, k);
                 String label = c.seat() != null ? "Player: " + c.label() : c.label();
                 if (ordering && on) label = "(" + ordinal(picked.indexOf(k) + 1) + ") " + label;
                 String shown = (n < 9 ? (n + 1) + "  " : "") + label;
