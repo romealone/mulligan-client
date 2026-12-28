@@ -1915,7 +1915,7 @@ public final class TableApp extends ApplicationAdapter {
         boolean any = false;
         for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
             String low = c.getKey().toLowerCase();
-            if (c.getKey().startsWith(View.GRANTED) || low.contains("loyal") || low.contains("defen")) continue;
+            if (c.getKey().startsWith(View.GRANTED) || c.getKey().startsWith(View.INFO) || low.contains("loyal") || low.contains("defen")) continue;
             String name = counterName(c.getKey());
             int n = c.getValue();
             String text = name.equals("+1/+1") ? "+" + n + "/+" + n : name.equals("-1/-1") ? "-" + n + "/-" + n : String.valueOf(n);
@@ -2053,9 +2053,10 @@ public final class TableApp extends ApplicationAdapter {
         List<String> gained = new ArrayList<>();
         for (String key : pg.counters().keySet()) if (key.startsWith(View.GRANTED)) gained.add(key.substring(View.GRANTED.length()));
         if (!gained.isEmpty()) out.add("Given: " + String.join(", ", gained));
+        for (String key : pg.counters().keySet()) if (key.startsWith(View.INFO)) out.add(key.substring(View.INFO.length()));
         for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
             String n = counterName(c.getKey());
-            if (c.getKey().startsWith(View.GRANTED) || n.equals("+1/+1") || n.equals("-1/-1")) continue;
+            if (c.getKey().startsWith(View.GRANTED) || c.getKey().startsWith(View.INFO) || n.equals("+1/+1") || n.equals("-1/-1")) continue;
             out.add(n + " counters \u00d7" + c.getValue());
         }
         return out;
@@ -2199,7 +2200,7 @@ public final class TableApp extends ApplicationAdapter {
             if (ci != null && ci.typeLine() != null && (ci.typeLine().contains("Planeswalker") || ci.typeLine().contains("Battle"))) {
                 for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
                     String n = c.getKey().toLowerCase();
-                    if (!c.getKey().startsWith(View.GRANTED) && (n.contains("loyal") || n.contains("defen"))) points = String.valueOf(c.getValue());
+                    if (!c.getKey().startsWith(View.GRANTED) && !c.getKey().startsWith(View.INFO) && (n.contains("loyal") || n.contains("defen"))) points = String.valueOf(c.getValue());
                 }
                 if (points == null) points = "0";
             }
@@ -2641,7 +2642,7 @@ public final class TableApp extends ApplicationAdapter {
         float ly = by + 7 * s;
         for (String l : lines) {
             Color c = l.startsWith("Now ") && pg != null ? sizeColor(pg, ci, LIGHT) : l.startsWith("Printed") || l.startsWith("Other") ? DIM
-                    : l.startsWith("Given: ") ? COUNTER_KEYWORD : LIGHT;
+                    : l.startsWith("Given: ") ? COUNTER_KEYWORD : l.startsWith("Chosen") || l.startsWith("Named card") ? SELECT : LIGHT;
             line(smallBold, l, x + 10 * s, ly, zw - 20 * s, c, Align.left);
             ly += lh;
         }
