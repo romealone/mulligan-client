@@ -80,6 +80,7 @@ jobs:
           run ChoiceCardsCheck "$FORGE" /tmp/mulligan-data $T/anticipate-test.dck $T/lands-test.dck
           run ChosenCheck "$FORGE" /tmp/mulligan-data $T/lands-test.dck $T/horn-test.dck
           run ImproviseCheck "$FORGE" /tmp/mulligan-data $T/improvise-test.dck $T/lands-test.dck
+          run PayChoiceCheck "$FORGE" /tmp/mulligan-data $T/orchard-test.dck $T/four-lands-test.dck
           run HordeDecksCheck "$FORGE" /tmp/mulligan-data
           run HordeCheck "$FORGE" /tmp/mulligan-data $T/lands-test.dck "Horde: Zombies"
           run HordeCheck "$FORGE" /tmp/mulligan-data $T/decks/edh_green.dck "Horde: Goblins"
