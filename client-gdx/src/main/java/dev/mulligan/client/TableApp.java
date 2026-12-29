@@ -692,6 +692,17 @@ public final class TableApp extends ApplicationAdapter {
     }
 
     /** Adds a card-shaped hover area: pointing at it opens the card large. */
+    /**
+     * The card to show large when a permanent is pointed at: the card itself, or, for a face-down
+     * permanent this player may look at, the card it really is.
+     */
+    static String lookKey(View.PermanentGroup pg) {
+        if (pg == null) return null;
+        if (pg.cardKey() != null) return pg.cardKey();
+        for (String key : pg.counters().keySet()) if (key.startsWith(View.PEEK)) return key.substring(View.PEEK.length());
+        return null;
+    }
+
     void hoverCard(float x, float y, float hw, float hh, String cardKey, Runnable click) {
         hits.add(new Hit(x, y, hw, hh, click, cardKey, null));
     }
@@ -2085,7 +2096,10 @@ public final class TableApp extends ApplicationAdapter {
         List<String> gained = new ArrayList<>();
         for (String key : pg.counters().keySet()) if (key.startsWith(View.GRANTED)) gained.add(key.substring(View.GRANTED.length()));
         if (!gained.isEmpty()) out.add("Given: " + String.join(", ", gained));
-        for (String key : pg.counters().keySet()) if (key.startsWith(View.INFO)) out.add(key.substring(View.INFO.length()));
+        for (String key : pg.counters().keySet()) {
+            if (key.startsWith(View.PEEK)) out.add("Face down: only you see this.");
+            else if (key.startsWith(View.INFO)) out.add(key.substring(View.INFO.length()));
+        }
         for (Map.Entry<String, Integer> c : pg.counters().entrySet()) {
             String n = counterName(c.getKey());
             if (c.getKey().startsWith(View.GRANTED) || c.getKey().startsWith(View.INFO) || n.equals("+1/+1") || n.equals("-1/-1")) continue;
@@ -2144,7 +2158,7 @@ public final class TableApp extends ApplicationAdapter {
         tileEffects(at.groupId(), tx, vy, cardW, vh);
         groupCentres.put(at.groupId(), new float[]{tx + cardW / 2f, vy + vh / 2f, cardW, vh});
         final List<Integer> candidates = cand;
-        hits.add(new Hit(tx, vy, cardW, vh, p == null || cand.isEmpty() ? null : () -> choose(link, p, candidates), at.cardKey(), at));
+        hits.add(new Hit(tx, vy, cardW, vh, p == null || cand.isEmpty() ? null : () -> choose(link, p, candidates), lookKey(at), at));
         flush();
     }
 
@@ -2288,7 +2302,7 @@ public final class TableApp extends ApplicationAdapter {
             final boolean attackStep = p != null && p.kind() == View.PromptKind.DECLARE_ATTACKERS;
             hits.add(new Hit(hx, hy, hw, hh, p == null || cand.isEmpty() ? null
                     : blockStep ? () -> blockClick(link, p, pg, candidates)
-                    : attackStep ? () -> attackClick(link, p, pg, candidates) : () -> choose(link, p, candidates), pg.cardKey(), pg));
+                    : attackStep ? () -> attackClick(link, p, pg, candidates) : () -> choose(link, p, candidates), lookKey(pg), pg));
             // While one of your creatures is picked up for blocking or attacking, a line follows the pointer to show what comes next.
             if ((blockStep || attackStep) && chosen > 0) { thickLineTo = new float[]{mx, my}; }
             if (under != null && !under.isEmpty()) flush();                 // so the next card's layers do not mix with this pile's

@@ -64,6 +64,7 @@ jobs:
           run TriggerOrderCheck "$FORGE" /tmp/mulligan-data $T/hares-test.dck $T/lands-test.dck
           run TriggerOrderCheck "$FORGE" /tmp/mulligan-data $T/hares-test.dck $T/lands-test.dck passing
           run LostQuestionCheck "$FORGE" /tmp/mulligan-data $T/hares-test.dck $T/lands-test.dck
+          run FaceDownCheck "$FORGE" /tmp/mulligan-data $T/manifest-test.dck $T/lands-test.dck
           run FloatManaCheck "$FORGE" /tmp/mulligan-data $T/float-test.dck $T/lands-test.dck
           run StopsCheck "$FORGE" /tmp/mulligan-data $T/decks/green.dck $T/lands-test.dck
           run CombatCheck elder "$FORGE" /tmp/mulligan-data $T/elder-test.dck $T/decks/red.dck
