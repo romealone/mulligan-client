@@ -876,7 +876,8 @@ public final class TableApp extends ApplicationAdapter {
         if (kind.equals("reveal")) {                                // two cards being revealed by an opponent
             int me = Math.max(0, u.game().viewerSeat());
             View.Prompt p = new View.Prompt(-76, me, View.PromptKind.SHOW, "AI 1 used Cultivate and searched their library for Forest and Grizzly Bears.",
-                    List.of(new Choice("Forest", 9601L, null, null), new Choice("Grizzly Bears", 9602L, null, null)), 0, 0, 0, 0, 3000);
+                    List.of(new Choice("Played:", null, null, null), new Choice("Cultivate", 9600L, null, null), new Choice("Shown:", null, null, null),
+                            new Choice("Forest", 9601L, null, null), new Choice("Grizzly Bears", 9602L, null, null)), 0, 0, 0, 0, 3000);
             return new TableUpdate(u.revision(), u.game(), p, u.log(), false, null, u.seatNames());
         }
         if (kind.equals("number")) {                                // a number to type, as an X spell asks
@@ -1418,7 +1419,16 @@ public final class TableApp extends ApplicationAdapter {
     private void revealed(View.Prompt p, View.Game g, float tableW, float midY) {
         if (p == null || p.kind() != View.PromptKind.SHOW) return;
         List<String> cards = new ArrayList<>();
-        for (Choice c : p.choices()) if (c.objectId() != null && c.label() != null && cardResolver.apply(c.label()) != null) cards.add(c.label());
+        int played = -1;                                              // the card that did the revealing, when the list names it
+        boolean nextIsPlayed = false;
+        for (Choice c : p.choices()) {
+            if (c.objectId() == null) { nextIsPlayed = "Played:".equals(c.label()); continue; }
+            if (c.label() != null && cardResolver.apply(c.label()) != null) {
+                if (nextIsPlayed && played < 0) played = cards.size();
+                cards.add(c.label());
+            }
+            nextIsPlayed = false;
+        }
         if (cards.isEmpty()) return;
         if (p.timeoutMillis() > 0) fxActive = true;                 // it will go away by itself: keep drawing until it does
         int n = Math.min(3, cards.size());
@@ -1427,11 +1437,12 @@ public final class TableApp extends ApplicationAdapter {
         float x0 = right - n * cw - (n - 1) * gap, y = midY - ch / 2f - 10 * s;
         if (x0 < m) return;
         rr(x0 - 8 * s, y - 30 * s, n * cw + (n - 1) * gap + 16 * s, ch + 40 * s + (cards.size() > n ? 16 * s : 0), 12 * s, SHADE);
-        line(smallBold, cards.size() == 1 ? "Revealed" : "Revealed: " + cards.size() + " cards", x0 - 4 * s, y - 22 * s, n * cw + (n - 1) * gap + 8 * s, SELECT, Align.center);
+        if (played < 0) line(smallBold, cards.size() == 1 ? "Revealed" : "Revealed: " + cards.size() + " cards", x0 - 4 * s, y - 22 * s, n * cw + (n - 1) * gap + 8 * s, SELECT, Align.center);
         for (int i = 0; i < n; i++) {
             String key = cards.get(i);
             View.CardInfo ci = cardResolver.apply(key);
             float x = x0 + i * (cw + gap);
+            if (played >= 0) line(smallBold, i == played ? "Played" : "Revealed", x, y - 22 * s, cw, i == played ? LIGHT : SELECT, Align.center);
             com.badlogic.gdx.graphics.Texture pic = cardImages.get(key, CardImages.Size.NORMAL);
             if (pic == null && cardImages.enabled()) pic = cardImages.get(key, CardImages.Size.SMALL);
             if (pic != null) {
@@ -1600,7 +1611,7 @@ public final class TableApp extends ApplicationAdapter {
         float colTop = top ? y + info + pad : y + pad, gap = 6 * s;
         float tileH = (inner - 3 * gap) / 2.92f, tileW = tileH * 0.715f;
         if (tileW > zw * 0.15f) { tileW = zw * 0.15f; tileH = tileW / 0.715f; }
-        zoneColumn(pl, who, cx, colTop, tileW, tileH, gap);
+        zoneColumn(link, p, pl, who, cx, colTop, tileW, tileH, gap);
         float bx = cx + tileW + pad + 4 * s, bw = cw - tileW - pad - 4 * s;
 
         flow(link, p, landRow, bx, landY, bw, landH, top ? +1 : -1);
@@ -1658,7 +1669,7 @@ public final class TableApp extends ApplicationAdapter {
      * A player's commander, library, graveyard and exile as tiles, top to bottom. Pointing at a
      * tile shows its card large; clicking graveyard, exile or a commander opens the whole list.
      */
-    private void zoneColumn(View.Player pl, String who, float x, float y, float tw, float th, float gap) {
+    private void zoneColumn(SeatLink link, View.Prompt p, View.Player pl, String who, float x, float y, float tw, float th, float gap) {
         float shortH = th * 0.46f;
         List<View.Commander> commanders = pl.commanders();
         if (!commanders.isEmpty()) {
@@ -1674,8 +1685,16 @@ public final class TableApp extends ApplicationAdapter {
                     default -> c.zone();
                 };
                 float tx = x + i * (each + 3 * s);
+                // When the commander can be cast right now, its tile is the thing to click, like a card in hand.
+                int cast = -1;
+                if (home && p != null && link != null) for (int k = 0; k < p.choices().size(); k++) {
+                    Long id = p.choices().get(k).objectId();
+                    if (id != null && id == c.id()) { cast = k; break; }
+                }
+                final int castChoice = cast;
+                if (cast >= 0) rr(tx - 3 * s, y - 3 * s, each + 6 * s, th + 6 * s, 7 * s, SELECT);
                 tile(tx, y, each, th, c.cardKey(), c.name(), GOLD, !home, n > 1 && !home ? null : tag, GOLD, INK, 1f,
-                        () -> openPile(who + ": command zone", pl.command()));
+                        cast >= 0 ? () -> choose(link, p, List.of(castChoice)) : () -> openPile(who + ": command zone", pl.command()));
                 if (home && c.casts() > 0) cornerPill(tx, y, each, "+" + (2 * c.casts()), GOLD, INK);
             }
             y += th + gap;
